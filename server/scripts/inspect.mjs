@@ -1,5 +1,9 @@
 import { DatabaseSync } from 'node:sqlite';
-const db = new DatabaseSync('./data/cybershield.db');
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const db = new DatabaseSync(path.join(root, 'data', 'cybershield.db'));
 const rows = db
   .prepare(
     `SELECT r.full_name, p.number, f.rule_id, f.rule_name, f.severity, f.file, f.line_start, f.taint, f.score, f.status, f.occurrences
