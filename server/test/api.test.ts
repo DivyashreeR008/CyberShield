@@ -1,0 +1,309 @@
+/**
+ * CyberShield API + pipeline integration tests.
+ * Runs against an isolated temporary SQLite database and the real scan engine.
+ */
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import * as path from 'node:path';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+const tmpDir = mkdtempSync(path.join(tmpdir(), 'cybershield-test-'));
+
+let server!: Server;
+let base = '';
+let db!: (typeof import('../src/db'))['db'];
+let runScan!: (typeof import('../src/pipeline'))['runScan'];
+let createApp!: (typeof import('../src/app'))['createApp'];
+let prId = '';
+let findingId = '';
+
+interface JsonResponse<T> {
+  res: Response;
+  body: T;
+}
+
+async function api<T>(route: string, init?: RequestInit): Promise<JsonResponse<T>> {
+  const res = await fetch(`${base}${route}`, init);
+  const body = (await res.json()) as T;
+  return { res, body };
+}
+
+function jsonBody(value: unknown): RequestInit {
+  return {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(value),
+  };
+}
+
+before(async () => {
+  process.env.NODE_ENV = 'test';
+  process.env.DATABASE_URL = path.join(tmpDir, 'cybershield-test.db');
+  process.env.GITHUB_WEBHOOK_SECRET = 'test-webhook-secret';
+  process.env.GITHUB_AUTO_SCAN = 'true';
+
+  ({ createApp } = await import('../src/app.js'));
+  ({ db } = await import('../src/db.js'));
+  ({ runScan } = await import('../src/pipeline.js'));
+  const { DEMO_REPOS } = await import('../src/seed/fixtures.js');
+
+  const repoFixture = DEMO_REPOS.find((r) => r.fullName === 'acme/data-platform');
+  assert.ok(repoFixture, 'data-platform demo fixture is missing');
+  const pull = repoFixture.pulls.find((p) => p.number === 56);
+  assert.ok(pull, 'data-platform #56 demo fixture is missing');
+
+  const repo = db.upsertRepository({
+    fullName: repoFixture.fullName,
+    name: repoFixture.name,
+    owner: repoFixture.owner,
+    description: repoFixture.description,
+    defaultBranch: repoFixture.defaultBranch,
+    language: repoFixture.language,
+    isPrivate: repoFixture.isPrivate,
+    url: `https://github.com/${repoFixture.fullName}`,
+    source: 'demo',
+  });
+  const now = new Date().toISOString();
+  const pr = db.upsertPullRequest({
+    repoId: repo.id,
+    number: pull.number,
+    title: pull.title,
+    author: pull.author,
+    state: pull.state,
+    headRef: pull.headRef,
+    baseRef: pull.baseRef,
+    headSha: pull.headSha,
+    baseSha: pull.baseSha,
+    url: pull.url,
+    changedFiles: pull.files.length,
+    additions: pull.files.reduce((acc, file) => acc + file.changed.length, 0),
+    deletions: 0,
+    createdAt: now,
+    updatedAt: now,
+    mergedAt: null,
+  });
+  prId = pr.id;
+
+  const outcome = await runScan(pr.id, { trigger: 'manual' });
+  assert.equal(outcome.scan.status, 'completed');
+  assert.ok(outcome.findings.length >= 8, `expected findings from the demo fixture, got ${outcome.findings.length}`);
+
+  server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+after(async () => {
+  if (server) {
+    await new Promise<void>((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections();
+    });
+  }
+  try {
+    db?.close();
+  } catch {
+    /* already closed */
+  }
+  rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('CyberShield API and scan pipeline', async (t) => {
+  await t.test('health endpoint reports the platform and database counts', async () => {
+    const { res, body } = await api<{
+      status: string;
+      name: string;
+      tagline: string;
+      aiMode: string;
+      tables: { findings: number; scans: number };
+    }>('/api/health');
+
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(body.status, 'ok');
+    assert.equal(body.name, 'CyberShield');
+    assert.match(body.tagline, /Secure Every Commit/);
+    assert.equal(body.aiMode, 'offline');
+    assert.equal(body.tables.findings, 10);
+    assert.equal(body.tables.scans, 1);
+  });
+
+  await t.test('rule catalog exposes all rules with open-finding counts', async () => {
+    const { res, body } = await api<{
+      categories: Array<{ id: string; label: string }>;
+      items: Array<{ id: string; severity: string; openFindings: number }>;
+    }>('/api/rules');
+
+    assert.equal(res.status, 200);
+    assert.equal(body.categories.length, 7);
+    assert.equal(body.items.length, 64);
+    assert.ok(body.items.some((rule) => rule.id === 'CS1001' && rule.openFindings > 0));
+  });
+
+  await t.test('pull request list and detail return scanned results', async () => {
+    const list = await api<{ items: Array<{ id: string; number: number; riskScore: number; findingCounts: Record<string, number> }>; total: number }>(
+      '/api/pulls',
+    );
+    assert.equal(list.res.status, 200);
+    assert.equal(list.body.total, 1);
+    assert.equal(list.body.items[0].id, prId);
+    assert.equal(list.body.items[0].number, 56);
+    assert.equal(list.body.items[0].riskScore, 99);
+    assert.equal(list.body.items[0].findingCounts.critical, 6);
+
+    const detail = await api<{
+      pullRequest: { id: string };
+      scan: { status: string; riskScore: number };
+      scans: unknown[];
+      findings: Array<{ id: string; ruleId: string; status: string; occurrences: number }>;
+      commentPreview: string | null;
+    }>(`/api/pulls/${prId}`);
+
+    assert.equal(detail.res.status, 200);
+    assert.equal(detail.body.pullRequest.id, prId);
+    assert.equal(detail.body.scan.status, 'completed');
+    assert.equal(detail.body.scan.riskScore, 99);
+    assert.equal(detail.body.scans.length, 1);
+    assert.equal(detail.body.findings.length, 10);
+    assert.match(detail.body.commentPreview ?? '', /CyberShield Security Scan/);
+    findingId = detail.body.findings[0].id;
+  });
+
+  await t.test('findings can be filtered and triaged', async () => {
+    const open = await api<{ total: number; items: Array<{ id: string; severity: string; status: string }> }>(
+      '/api/findings?severity=critical&status=open&limit=100',
+    );
+    assert.equal(open.res.status, 200);
+    assert.equal(open.body.total, 6);
+    assert.ok(open.body.items.every((f) => f.severity === 'critical' && f.status === 'open'));
+
+    const patched = await api<{ finding: { id: string; status: string } }>(`/api/findings/${findingId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'acknowledged' }),
+    });
+    assert.equal(patched.res.status, 200);
+    assert.equal(patched.body.finding.status, 'acknowledged');
+
+    const acknowledged = await api<{ total: number }>('/api/findings?status=acknowledged&limit=100');
+    assert.equal(acknowledged.body.total, 1);
+
+    const invalid = await api<{ error: string }>(`/api/findings/${findingId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'bogus' }),
+    });
+    assert.equal(invalid.res.status, 400);
+
+    // Restore triage state for later assertions.
+    await api(`/api/findings/${findingId}`, {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ status: 'open' }),
+    });
+  });
+
+  await t.test('rescan endpoint tracks occurrences and scan history', async () => {
+    const rescanned = await api<{
+      scan: { status: string; riskScore: number };
+      findings: Array<{ occurrences: number }>;
+      opened: number;
+      reopened: number;
+    }>(`/api/pulls/${prId}/scan`, { method: 'POST' });
+
+    assert.equal(rescanned.res.status, 200);
+    assert.equal(rescanned.body.scan.status, 'completed');
+    assert.equal(rescanned.body.scan.riskScore, 99);
+    assert.equal(rescanned.body.opened, 0);
+    assert.equal(rescanned.body.reopened, 0);
+    assert.ok(rescanned.body.findings.every((f) => f.occurrences >= 2));
+
+    const detail = await api<{ scans: unknown[] }>(`/api/pulls/${prId}`);
+    assert.equal(detail.body.scans.length, 2);
+  });
+
+  await t.test('publishing a summary on a demo repository is simulated safely', async () => {
+    const { res, body } = await api<{ posted: boolean; simulated: boolean; url: string | null; body: string }>(
+      `/api/pulls/${prId}/comment`,
+      { method: 'POST' },
+    );
+
+    assert.equal(res.status, 200);
+    assert.equal(body.posted, true);
+    assert.equal(body.simulated, true);
+    assert.equal(body.url, null);
+    assert.match(body.body, /CyberShield Security Scan/);
+  });
+
+  await t.test('settings mask secrets and ignore masked round-trips', async () => {
+    const token = 'ghp_test1234567890abcdef';
+    const saved = await api<{ ok: boolean; githubToken: string }>('/api/settings', jsonBody({ githubToken: token }));
+    assert.equal(saved.res.status, 200);
+    assert.equal(saved.body.githubToken, 'ghp_••••••••cdef');
+
+    const current = await api<{ githubToken: string; githubTokenSet: boolean }>('/api/settings');
+    assert.equal(current.body.githubTokenSet, true);
+    assert.equal(current.body.githubToken, 'ghp_••••••••cdef');
+
+    // Sending the masked value back must not overwrite the real token.
+    await api('/api/settings', jsonBody({ githubToken: current.body.githubToken }));
+    const unchanged = await api<{ githubToken: string }>('/api/settings');
+    assert.equal(unchanged.body.githubToken, 'ghp_••••••••cdef');
+
+    const cleared = await api<{ githubTokenSet: boolean }>('/api/settings', jsonBody({ clearGithubToken: true }));
+    assert.equal(cleared.res.status, 200);
+    const afterClear = await api<{ githubToken: string; githubTokenSet: boolean }>('/api/settings');
+    assert.equal(afterClear.body.githubTokenSet, false);
+    assert.equal(afterClear.body.githubToken, '');
+  });
+
+  await t.test('webhook signatures are verified before events are processed', async () => {
+    const secret = 'integration-webhook-secret';
+    await api('/api/settings', jsonBody({ githubWebhookSecret: secret }));
+
+    const payload = JSON.stringify({ zen: 'Keep it logically awesome.' });
+    const signature = `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
+    const headers = {
+      'content-type': 'application/json',
+      'x-github-event': 'ping',
+      'x-github-delivery': 'delivery-1',
+      'x-hub-signature-256': signature,
+    };
+
+    const ping = await api<{ ok: boolean; message: string }>('/api/webhooks/github', {
+      method: 'POST',
+      headers,
+      body: payload,
+    });
+    assert.equal(ping.res.status, 200);
+    assert.equal(ping.body.ok, true);
+    assert.match(ping.body.message, /pong/);
+
+    const invalid = await api<{ error: string }>('/api/webhooks/github', {
+      method: 'POST',
+      headers: { ...headers, 'x-hub-signature-256': 'sha256=deadbeef' },
+      body: payload,
+    });
+    assert.equal(invalid.res.status, 401);
+    assert.match(invalid.body.error, /Invalid signature/);
+
+    const ignored = await api<{ ok: boolean; ignored: string }>('/api/webhooks/github', {
+      method: 'POST',
+      headers: { ...headers, 'x-github-event': 'issues' },
+      body: payload,
+    });
+    assert.equal(ignored.res.status, 202);
+    assert.equal(ignored.body.ignored, 'issues');
+  });
+
+  await t.test('unknown API routes return a JSON 404', async () => {
+    const { res, body } = await api<{ error: string }>('/api/does-not-exist');
+    assert.equal(res.status, 404);
+    assert.match(body.error, /Unknown endpoint/);
+  });
+});
