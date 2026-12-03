@@ -1,0 +1,566 @@
+/**
+ * CyberShield REST API — powers the CyberShield Security Center.
+ */
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import { db } from '../db';
+import { logger } from '../logger';
+import { GitHubClient, GitHubError } from '../github/client';
+import { runScan, buildCommentBody } from '../pipeline';
+import { ALL_RULES, CATEGORY_LABELS } from '../rules';
+import {
+  RULE_CATEGORIES,
+  SEVERITIES,
+  SEVERITY_RANK,
+  type AppSettings,
+  type FindingStatus,
+  type RuleCategory,
+  type Severity,
+} from '../types';
+
+export const apiRouter: Router = Router();
+
+/** Wrap async handlers so Express 5 forwards rejections to the error handler. */
+function h(handler: (req: Request, res: Response) => Promise<void> | void) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    void Promise.resolve()
+      .then(() => handler(req, res))
+      .catch(next);
+  };
+}
+
+function maskSecret(value: string): string {
+  if (!value) return '';
+  if (value.length <= 8) return '••••••••';
+  return `${value.slice(0, 4)}${'•'.repeat(8)}${value.slice(-4)}`;
+}
+
+function parseList<T extends string>(value: unknown, allowed: readonly T[]): T[] | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  const parts = value
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s): s is T => (allowed as readonly string[]).includes(s));
+  return parts.length ? parts : undefined;
+}
+
+// ── Health / meta ───────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/health',
+  h((req, res) => {
+    const stats = db.stats();
+    res.json({
+      status: 'ok',
+      name: 'CyberShield',
+      tagline: 'Secure Every Commit. Protect Every Deployment.',
+      version: '1.0.0',
+      uptimeSeconds: Math.round(process.uptime()),
+      aiMode: db.getSettings().aiMode,
+      tables: stats.tables,
+    });
+  }),
+);
+
+// ── Dashboard ───────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/stats',
+  h((req, res) => {
+    const days = Math.min(365, Math.max(7, Number(req.query.days) || 30));
+    res.json(db.overview(days));
+  }),
+);
+
+apiRouter.get(
+  '/activity',
+  h((req, res) => {
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 30));
+    res.json({ items: db.listActivity(limit) });
+  }),
+);
+
+apiRouter.get(
+  '/trends',
+  h((req, res) => {
+    const days = Math.min(365, Math.max(7, Number(req.query.days) || 30));
+    res.json({ days, points: db.trend(days) });
+  }),
+);
+
+apiRouter.get(
+  '/search',
+  h((req, res) => {
+    const q = String(req.query.q ?? '').slice(0, 80);
+    res.json({ items: q ? db.search(q) : [] });
+  }),
+);
+
+// ── Repositories ────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/repos',
+  h((req, res) => {
+    res.json({ items: db.listRepositories() });
+  }),
+);
+
+apiRouter.get(
+  '/repos/:owner/:repo',
+  h((req, res) => {
+    const fullName = `${req.params.owner}/${req.params.repo}`;
+    const repository = db.getRepository(fullName);
+    if (!repository) {
+      res.status(404).json({ error: `Repository not found: ${fullName}` });
+      return;
+    }
+    const pulls = db.listPullRequests({ repo: fullName, limit: 50 }).items;
+    res.json({
+      repository,
+      pulls,
+      topRules: db.topRulesForRepo(repository.id),
+      severityDist: repository.counts,
+      recentScans: db.recentScans(10).filter((s) => s.repoFullName === fullName),
+    });
+  }),
+);
+
+apiRouter.get(
+  '/repos/:owner/:repo/pulls',
+  h((req, res) => {
+    const fullName = `${req.params.owner}/${req.params.repo}`;
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+    const stateFilter =
+      state && state !== 'all' && ['open', 'closed', 'merged'].includes(state)
+        ? (state as 'open' | 'closed' | 'merged')
+        : undefined;
+    const result = db.listPullRequests({
+      repo: fullName,
+      state: stateFilter,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      limit,
+      offset,
+    });
+    res.json(result);
+  }),
+);
+
+// ── Pull requests ───────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/pulls',
+  h((req, res) => {
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 25));
+    const offset = Math.max(0, Number(req.query.offset) || 0);
+    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+    const stateFilter =
+      state && state !== 'all' && ['open', 'closed', 'merged'].includes(state)
+        ? (state as 'open' | 'closed' | 'merged')
+        : undefined;
+    res.json(
+      db.listPullRequests({
+        repo: typeof req.query.repo === 'string' ? req.query.repo : undefined,
+        state: stateFilter,
+        q: typeof req.query.q === 'string' ? req.query.q : undefined,
+        limit,
+        offset,
+      }),
+    );
+  }),
+);
+
+apiRouter.get(
+  '/pulls/:id',
+  h((req, res) => {
+    const pr = db.getPullRequest(String(req.params.id));
+    if (!pr) {
+      res.status(404).json({ error: 'Pull request not found' });
+      return;
+    }
+    const findings = db.findingsForPullRequest(pr.id);
+    const scans = db.listScansForPr(pr.id, 20);
+    res.json({
+      pullRequest: pr,
+      scan: pr.latestScan ?? null,
+      scans,
+      findings,
+      commentPreview: pr.latestScan?.commentBody ?? null,
+    });
+  }),
+);
+
+apiRouter.get(
+  '/pulls/:id/scans',
+  h((req, res) => {
+    const pr = db.getPullRequest(String(req.params.id));
+    if (!pr) {
+      res.status(404).json({ error: 'Pull request not found' });
+      return;
+    }
+    res.json({ items: db.listScansForPr(pr.id, 50) });
+  }),
+);
+
+apiRouter.post(
+  '/pulls/:id/scan',
+  h(async (req, res) => {
+    const pr = db.getPullRequest(String(req.params.id));
+    if (!pr) {
+      res.status(404).json({ error: 'Pull request not found' });
+      return;
+    }
+    const outcome = await runScan(pr.id, { trigger: 'manual' });
+    res.status(outcome.scan.status === 'failed' ? 502 : 200).json(outcome);
+  }),
+);
+
+apiRouter.post(
+  '/pulls/:id/comment',
+  h(async (req, res) => {
+    const pr = db.getPullRequest(String(req.params.id));
+    if (!pr) {
+      res.status(404).json({ error: 'Pull request not found' });
+      return;
+    }
+    const scan = pr.latestScan;
+    if (!scan || scan.status !== 'completed') {
+      res.status(400).json({ error: 'Run a scan first — there is no completed scan to publish.' });
+      return;
+    }
+    const repo = db.getRepositoryById(pr.repoId)!;
+    const settings = db.getSettings();
+    const body = scan.commentBody ?? buildCommentBody(scan, db.findingsForScan(scan.id));
+
+    if (repo.source === 'demo') {
+      db.run('UPDATE scans SET comment_posted = 1, comment_simulated = 1 WHERE id = ?', scan.id);
+      db.addActivity('comment.posted', {
+        repoFullName: repo.fullName,
+        prNumber: pr.number,
+        title: 'Security summary published (demo)',
+        message: 'CyberShield published the scan summary as a pull request comment.',
+      });
+      res.json({ posted: true, simulated: true, url: null, body });
+      return;
+    }
+    if (!settings.githubToken) {
+      res.status(400).json({ error: 'Connect a GitHub token in Settings before publishing comments.' });
+      return;
+    }
+    try {
+      const client = new GitHubClient(settings.githubToken);
+      const url = await client.postPullComment(repo.owner, repo.name, pr.number, body);
+      db.run('UPDATE scans SET comment_posted = 1, comment_url = ? WHERE id = ?', url, scan.id);
+      db.addActivity('comment.posted', {
+        repoFullName: repo.fullName,
+        prNumber: pr.number,
+        title: 'Security summary posted to GitHub',
+        message: `Comment posted: ${url}`,
+        meta: { url },
+      });
+      res.json({ posted: true, simulated: false, url, body });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      res.status(502).json({ error: message });
+    }
+  }),
+);
+
+// ── Scans ───────────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/scans/:id',
+  h((req, res) => {
+    const scan = db.getScan(String(req.params.id));
+    if (!scan) {
+      res.status(404).json({ error: 'Scan not found' });
+      return;
+    }
+    res.json({ scan, findings: db.findingsForScan(scan.id) });
+  }),
+);
+
+// ── Findings ────────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/findings',
+  h((req, res) => {
+    const severity = parseList<Severity>(req.query.severity, SEVERITIES);
+    const category = parseList<RuleCategory>(req.query.category, RULE_CATEGORIES);
+    const status = parseList<FindingStatus>(req.query.status, [
+      'open',
+      'acknowledged',
+      'resolved',
+      'false_positive',
+    ]);
+    const sortRaw = String(req.query.sort ?? 'score');
+    const result = db.listFindings({
+      severity,
+      category,
+      status,
+      repo: typeof req.query.repo === 'string' ? req.query.repo : undefined,
+      ruleId: typeof req.query.rule === 'string' ? req.query.rule : undefined,
+      q: typeof req.query.q === 'string' ? req.query.q : undefined,
+      minScore: req.query.minScore ? Number(req.query.minScore) : undefined,
+      page: Number(req.query.page) || 1,
+      limit: Number(req.query.limit) || 25,
+      sort: sortRaw === 'firstSeen' ? 'firstSeen' : sortRaw === 'lastSeen' ? 'lastSeen' : 'score',
+    });
+    res.json(result);
+  }),
+);
+
+apiRouter.get(
+  '/findings/:id',
+  h((req, res) => {
+    const finding = db.getFinding(String(req.params.id));
+    if (!finding) {
+      res.status(404).json({ error: 'Finding not found' });
+      return;
+    }
+    const rule = ALL_RULES.find((r) => r.id === finding.ruleId);
+    res.json({ finding, rule: rule ?? null });
+  }),
+);
+
+apiRouter.patch(
+  '/findings/:id',
+  h((req, res) => {
+    const status = req.body?.status as FindingStatus;
+    if (!['open', 'acknowledged', 'resolved', 'false_positive'].includes(status)) {
+      res.status(400).json({ error: 'Invalid status' });
+      return;
+    }
+    const existing = db.getFinding(String(req.params.id));
+    if (!existing) {
+      res.status(404).json({ error: 'Finding not found' });
+      return;
+    }
+    const updated = db.updateFindingStatus(existing.id, status)!;
+    const labels: Record<FindingStatus, string> = {
+      open: 'reopened',
+      acknowledged: 'acknowledged',
+      resolved: 'resolved',
+      false_positive: 'marked as false positive',
+    };
+    db.addActivity(
+      status === 'resolved'
+        ? 'finding.resolved'
+        : status === 'false_positive'
+          ? 'finding.false_positive'
+          : status === 'acknowledged'
+            ? 'finding.acknowledged'
+            : 'finding.reopened',
+      {
+        repoFullName: existing.repoFullName,
+        prNumber: existing.prNumber,
+        title: `${existing.ruleId} ${labels[status]}`,
+        message: `${existing.ruleName} · ${existing.file}:${existing.lineStart}`,
+        severity: existing.severity,
+      },
+    );
+    res.json({ finding: updated });
+  }),
+);
+
+// ── Rule catalog ────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/rules',
+  h((req, res) => {
+    const openCounts = new Map<string, number>();
+    for (const r of db.all<{ rule_id: string; n: number }>(
+      `SELECT rule_id, COUNT(*) AS n FROM findings
+       WHERE status IN ('open','acknowledged') GROUP BY rule_id`,
+    )) {
+      openCounts.set(String(r.rule_id), Number(r.n));
+    }
+    res.json({
+      categories: RULE_CATEGORIES.map((c) => ({ id: c, label: CATEGORY_LABELS[c] })),
+      items: ALL_RULES.map((rule) => ({
+        id: rule.id,
+        name: rule.name,
+        category: rule.category,
+        categoryLabel: CATEGORY_LABELS[rule.category],
+        severity: rule.severity,
+        confidence: rule.confidence,
+        cwe: rule.cwe ?? null,
+        owasp: rule.owasp ?? null,
+        description: rule.description,
+        impact: rule.impact,
+        remediation: rule.remediation,
+        references: rule.references ?? [],
+        scope: rule.scope,
+        languages: rule.languages ?? null,
+        openFindings: openCounts.get(rule.id) ?? 0,
+      })),
+    });
+  }),
+);
+
+// ── Settings ────────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/settings',
+  h((req, res) => {
+    const s = db.getSettings();
+    res.json({
+      githubToken: maskSecret(s.githubToken),
+      githubTokenSet: Boolean(s.githubToken),
+      githubWebhookSecret: maskSecret(s.githubWebhookSecret),
+      githubWebhookSecretSet: Boolean(s.githubWebhookSecret),
+      githubAutoScan: s.githubAutoScan,
+      postComments: s.postComments,
+      aiMode: s.aiMode,
+      aiBaseUrl: s.aiBaseUrl,
+      aiApiKey: maskSecret(s.aiApiKey),
+      aiApiKeySet: Boolean(s.aiApiKey),
+      aiModel: s.aiModel,
+      aiMaxFindings: s.aiMaxFindings,
+      minSeverity: s.minSeverity,
+      maxFilesPerScan: s.maxFilesPerScan,
+      connectedRepos: db.listRepositories().filter((r) => r.source === 'github').length,
+      demoRepos: db.listRepositories().filter((r) => r.source === 'demo').length,
+    });
+  }),
+);
+
+apiRouter.put(
+  '/settings',
+  h((req, res) => {
+    const body = req.body ?? {};
+    const current = db.getSettings();
+    const patch: Partial<AppSettings> = {};
+
+    const takeSecret = (key: 'githubToken' | 'githubWebhookSecret' | 'aiApiKey', field: string): void => {
+      if (typeof body[field] !== 'string') return;
+      const value = (body[field] as string).trim();
+      if (!value || value === maskSecret(current[key])) return; // untouched masked value
+      patch[key] = value;
+    };
+    takeSecret('githubToken', 'githubToken');
+    takeSecret('githubWebhookSecret', 'githubWebhookSecret');
+    takeSecret('aiApiKey', 'aiApiKey');
+    if (body.clearGithubToken === true) patch.githubToken = '';
+    if (body.clearAiApiKey === true) patch.aiApiKey = '';
+    if (body.clearWebhookSecret === true) patch.githubWebhookSecret = '';
+
+    if (body.aiMode === 'offline' || body.aiMode === 'openai-compatible') patch.aiMode = body.aiMode;
+    if (typeof body.aiBaseUrl === 'string' && /^https?:\/\//.test(body.aiBaseUrl)) {
+      patch.aiBaseUrl = body.aiBaseUrl.trim().replace(/\/+$/, '');
+    }
+    if (typeof body.aiModel === 'string' && body.aiModel.trim()) patch.aiModel = body.aiModel.trim().slice(0, 120);
+    if (body.aiMaxFindings !== undefined) patch.aiMaxFindings = Math.min(100, Math.max(1, Number(body.aiMaxFindings) || 25));
+    if (body.maxFilesPerScan !== undefined)
+      patch.maxFilesPerScan = Math.min(3000, Math.max(10, Number(body.maxFilesPerScan) || 300));
+    if (typeof body.minSeverity === 'string' && (SEVERITIES as readonly string[]).includes(body.minSeverity)) {
+      patch.minSeverity = body.minSeverity as Severity;
+    }
+    if (typeof body.githubAutoScan === 'boolean') patch.githubAutoScan = body.githubAutoScan;
+    if (typeof body.postComments === 'boolean') patch.postComments = body.postComments;
+
+    const saved = db.saveSettings(patch);
+    if (Object.keys(patch).length > 0) {
+      db.addActivity('settings.updated', {
+        repoFullName: 'cybershield',
+        title: 'Settings updated',
+        message: `Changed: ${Object.keys(patch).join(', ')}`,
+      });
+    }
+    logger.info('settings updated', { keys: Object.keys(patch) });
+    res.json({
+      ok: true,
+      githubToken: maskSecret(saved.githubToken),
+      aiApiKey: maskSecret(saved.aiApiKey),
+      githubWebhookSecret: maskSecret(saved.githubWebhookSecret),
+    });
+  }),
+);
+
+apiRouter.post(
+  '/settings/test-github',
+  h(async (req, res) => {
+    const token =
+      typeof req.body?.token === 'string' && req.body.token.trim() && !req.body.token.includes('•')
+        ? req.body.token.trim()
+        : db.getSettings().githubToken;
+    if (!token) {
+      res.json({ ok: false, error: 'No GitHub token configured.' });
+      return;
+    }
+    try {
+      const client = new GitHubClient(token);
+      const user = await client.getUser();
+      res.json({ ok: true, login: user.login, name: user.name ?? null });
+    } catch (err) {
+      res.json({
+        ok: false,
+        error: err instanceof GitHubError ? `${err.message}${err.hint ? ` — ${err.hint}` : ''}` : String(err),
+      });
+    }
+  }),
+);
+
+apiRouter.post(
+  '/settings/test-ai',
+  h(async (req, res) => {
+    const body = req.body ?? {};
+    const current = db.getSettings();
+    const apiKey =
+      typeof body.apiKey === 'string' && body.apiKey.trim() && !body.apiKey.includes('•')
+        ? body.apiKey.trim()
+        : current.aiApiKey;
+    const baseUrl =
+      typeof body.baseUrl === 'string' && /^https?:\/\//.test(body.baseUrl)
+        ? body.baseUrl.trim().replace(/\/+$/, '')
+        : current.aiBaseUrl;
+    const model = typeof body.model === 'string' && body.model.trim() ? body.model.trim() : current.aiModel;
+
+    if (!apiKey) {
+      res.json({ ok: false, error: 'No AI API key configured — CyberShield will use the built-in analysis engine.' });
+      return;
+    }
+    const started = Date.now();
+    try {
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` },
+        body: JSON.stringify({
+          model,
+          max_tokens: 16,
+          messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok) {
+        const text = (await response.text().catch(() => '')).slice(0, 300);
+        res.json({ ok: false, error: `HTTP ${response.status}: ${text}` });
+        return;
+      }
+      const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      res.json({
+        ok: true,
+        model,
+        latencyMs: Date.now() - started,
+        reply: data.choices?.[0]?.message?.content?.trim() ?? '',
+      });
+    } catch (err) {
+      res.json({ ok: false, error: err instanceof Error ? err.message : String(err) });
+    }
+  }),
+);
+
+// ── Platform info ───────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/overview',
+  h((req, res) => {
+    const severityOrder = [...SEVERITIES].sort((a, b) => SEVERITY_RANK[b] - SEVERITY_RANK[a]);
+    res.json({
+      severityOrder,
+      categories: RULE_CATEGORIES.map((c) => ({ id: c, label: CATEGORY_LABELS[c] })),
+      ruleCount: ALL_RULES.length,
+      db: db.stats(),
+    });
+  }),
+);
