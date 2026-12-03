@@ -1149,6 +1149,7 @@ class CyberShieldDb {
       manualScans: Number(
         this.get<{ n: number }>("SELECT COUNT(*) AS n FROM scans WHERE trigger IN ('manual','api')")?.n ?? 0,
       ),
+      demoScans: Number(this.get<{ n: number }>("SELECT COUNT(*) AS n FROM scans WHERE trigger = 'demo'")?.n ?? 0),
       commentsPosted: Number(this.get<{ n: number }>('SELECT COUNT(*) AS n FROM scans WHERE comment_posted = 1')?.n ?? 0),
     };
     coverage.autoScans = coverage.webhookScans;

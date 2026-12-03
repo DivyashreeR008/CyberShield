@@ -163,7 +163,9 @@ export function DashboardPage() {
               <span className="inline-flex flex-wrap items-center gap-1.5">
                 <span className="text-rose-300/90">{totals.criticalOpen} critical</span>
                 <span className="text-slate-600">·</span>
-                <span>{totals.falsePositives} false positives</span>
+                <span>
+                  {totals.falsePositives} false positive{totals.falsePositives === 1 ? '' : 's'}
+                </span>
               </span>
             }
             icon={<ShieldAlert className="h-4 w-4" />}
@@ -173,7 +175,7 @@ export function DashboardPage() {
           <StatCard
             label="Pull requests protected"
             value={totals.pullRequests}
-            sub={`${coverage.autoScans} automated · ${coverage.commentsPosted} summaries published`}
+            sub={`${coverage.commentsPosted} security summaries published`}
             icon={<GitPullRequest className="h-4 w-4" />}
             tone="cyan"
             href="/pulls"
@@ -181,7 +183,7 @@ export function DashboardPage() {
           <StatCard
             label="Scans completed"
             value={totals.scans}
-            sub={`${coverage.webhookScans} webhook · ${coverage.manualScans} manual / API`}
+            sub={`${coverage.webhookScans} webhook · ${coverage.manualScans} manual · ${coverage.demoScans} demo`}
             icon={<Radar className="h-4 w-4" />}
             tone="emerald"
           />
