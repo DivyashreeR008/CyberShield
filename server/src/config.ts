@@ -1,0 +1,92 @@
+/**
+ * CyberShield configuration.
+ * Loads `.env` from the project root when present, then applies defaults.
+ * Every value can also be provided through the Settings page of the
+ * CyberShield Security Center (stored in the local database).
+ */
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+
+const ROOT = path.resolve(__dirname, '..', '..', '..');
+
+function loadEnvFile(): void {
+  const envPath = path.join(ROOT, '.env');
+  try {
+    if (fs.existsSync(envPath)) {
+      process.loadEnvFile(envPath);
+    }
+  } catch {
+    /* ignore malformed .env — defaults below keep the app functional */
+  }
+}
+
+loadEnvFile();
+
+function str(key: string, fallback = ''): string {
+  const v = process.env[key];
+  return v === undefined || v === '' ? fallback : v.trim();
+}
+
+function bool(key: string, fallback: boolean): boolean {
+  const v = process.env[key];
+  if (v === undefined || v === '') return fallback;
+  return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
+}
+
+function int(key: string, fallback: number): number {
+  const v = process.env[key];
+  if (v === undefined || v === '') return fallback;
+  const n = Number.parseInt(v, 10);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export interface ServerConfig {
+  root: string;
+  port: number;
+  host: string;
+  nodeEnv: 'development' | 'production' | 'test';
+  databasePath: string;
+  githubToken: string;
+  githubWebhookSecret: string;
+  githubAutoScan: boolean;
+  aiMode: 'offline' | 'openai-compatible';
+  aiBaseUrl: string;
+  aiApiKey: string;
+  aiModel: string;
+  aiMaxFindings: number;
+  minSeverity: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  maxFilesPerScan: number;
+  clientDist: string;
+}
+
+const nodeEnvRaw = str('NODE_ENV', 'development');
+const nodeEnv: ServerConfig['nodeEnv'] =
+  nodeEnvRaw === 'production' ? 'production' : nodeEnvRaw === 'test' ? 'test' : 'development';
+
+const databaseUrl = str('DATABASE_URL', '');
+const databasePath = databaseUrl
+  ? path.isAbsolute(databaseUrl)
+    ? databaseUrl
+    : path.resolve(ROOT, databaseUrl)
+  : path.join(ROOT, 'data', 'cybershield.db');
+
+export const config: ServerConfig = {
+  root: ROOT,
+  port: int('PORT', 4000),
+  host: str('HOST', '127.0.0.1'),
+  nodeEnv,
+  databasePath,
+  githubToken: str('GITHUB_TOKEN'),
+  githubWebhookSecret: str('GITHUB_WEBHOOK_SECRET'),
+  githubAutoScan: bool('GITHUB_AUTO_SCAN', true),
+  aiMode: str('AI_MODE', 'offline') === 'openai-compatible' ? 'openai-compatible' : 'offline',
+  aiBaseUrl: str('AI_BASE_URL', 'https://api.openai.com/v1').replace(/\/+$/, ''),
+  aiApiKey: str('AI_API_KEY'),
+  aiModel: str('AI_MODEL', 'gpt-4o-mini'),
+  aiMaxFindings: int('AI_MAX_FINDINGS', 25),
+  minSeverity: str('MIN_SEVERITY', 'info') as ServerConfig['minSeverity'],
+  maxFilesPerScan: int('MAX_FILES_PER_SCAN', 300),
+  clientDist: path.join(ROOT, 'client', 'dist'),
+};
+
+export default config;
