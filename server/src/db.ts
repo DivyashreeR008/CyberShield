@@ -587,10 +587,16 @@ class CyberShieldDb {
       commentUrl?: string | null;
       commentBody?: string | null;
       error?: string | null;
+      /** Explicit completion timestamp, used when backdating demo scans. */
+      completedAt?: string;
+      /** Explicit duration, used when backdating demo scans. */
+      durationMs?: number;
     },
   ): void {
     const started = this.get<{ started_at: string }>('SELECT started_at FROM scans WHERE id = ?', id);
     const startedAt = started ? Date.parse(started.started_at) : Date.now();
+    const completedAt = input.completedAt ?? nowIso();
+    const durationMs = input.durationMs ?? Math.max(0, Date.now() - startedAt);
     this.run(
       `UPDATE scans SET status = ?, completed_at = ?, duration_ms = ?, files_scanned = ?,
          lines_scanned = ?, additions = ?, deletions = ?, risk_score = ?, risk_grade = ?,
@@ -598,8 +604,8 @@ class CyberShieldDb {
          comment_url = ?, comment_body = ?, error = ?
        WHERE id = ?`,
       input.status,
-      nowIso(),
-      Math.max(0, Date.now() - startedAt),
+      completedAt,
+      Math.max(0, durationMs),
       input.filesScanned,
       input.linesScanned,
       input.additions,
@@ -695,8 +701,10 @@ class CyberShieldDb {
     pullRequestId: string;
     repoId: string;
     findings: Array<Omit<Finding, 'id' | 'scanId' | 'pullRequestId' | 'repoId' | 'repoFullName' | 'prNumber'>>;
+    /** Observation timestamp; backdated for historical demo scans. */
+    seenAt?: string;
   }): { opened: number; reopened: number; total: number } {
-    const ts = nowIso();
+    const ts = input.seenAt ?? nowIso();
     let opened = 0;
     let reopened = 0;
     for (const f of input.findings) {
@@ -1016,6 +1024,8 @@ class CyberShieldDb {
       message: string;
       severity?: Severity | null;
       meta?: Record<string, unknown> | null;
+      /** Event timestamp; backdated for historical demo activity. */
+      createdAt?: string;
     },
   ): void {
     this.run(
@@ -1029,7 +1039,7 @@ class CyberShieldDb {
       input.message,
       input.severity ?? null,
       input.meta ? JSON.stringify(input.meta) : null,
-      nowIso(),
+      input.createdAt ?? nowIso(),
     );
     // keep the feed bounded
     this.run(

@@ -146,6 +146,21 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
   if (!repo) throw new Error(`Repository not found for pull request ${pullRequestId}`);
   const settings = db.getSettings();
   const stamp = opts.backdate ?? new Date().toISOString();
+  const backdated = Boolean(opts.backdate);
+
+  /**
+   * Completion timestamps are synthetic for backdated demo scans (so a scan
+   * from nine days ago shows a realistic sub-second duration instead of a
+   * nine-day one). Live scans use the real wall clock.
+   */
+  const finish = (): { completedAt: string; durationMs: number } => {
+    if (backdated) {
+      const durationMs = 140 + ((pr.number * 53) % 820);
+      return { completedAt: new Date(Date.parse(stamp) + durationMs).toISOString(), durationMs };
+    }
+    const completedAt = new Date().toISOString();
+    return { completedAt, durationMs: Math.max(1, Date.parse(completedAt) - Date.parse(stamp)) };
+  };
 
   const scan = db.insertScan({
     pullRequestId: pr.id,
@@ -230,18 +245,20 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       pullRequestId: pr.id,
       repoId: repo.id,
       findings: findingsPayload,
+      seenAt: stamp,
     });
     const seen = new Set(findingsPayload.map((f) => f.fingerprint));
     const closed = db.markMissingFindingsResolved(scan.id, pr.id, seen);
 
     // 5. Publish summary.
+    const { completedAt, durationMs } = finish();
     const scanForComment: Scan = {
       ...scan,
       status: 'completed',
       counts,
       riskScore,
       riskGrade: gradeFor(riskScore),
-      durationMs: Date.now() - Date.parse(stamp),
+      durationMs,
       analysisSource: analysis.source,
       aiMode: settings.aiMode,
     };
@@ -276,7 +293,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       'UPDATE pull_requests SET additions = ?, changed_files = ?, updated_at = ? WHERE id = ?',
       Math.max(pr.additions, totalAdditions),
       Math.max(pr.changedFiles, files.length),
-      new Date().toISOString(),
+      completedAt,
       pr.id,
     );
     db.run('UPDATE repositories SET last_scan_at = ? WHERE id = ?', stamp, repo.id);
@@ -294,6 +311,8 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       commentUrl,
       commentBody,
       error: analysis.error ? `AI provider fallback: ${analysis.error}` : null,
+      completedAt,
+      durationMs,
     });
 
     const finalScan = db.getScan(scan.id)!;
@@ -307,6 +326,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       message: `${scanResult.findings.length} finding${scanResult.findings.length === 1 ? '' : 's'} · risk ${riskScore}/100 (${finalScan.riskGrade})`,
       severity: highestSeverity(counts),
       meta: { riskScore, counts, scanId: scan.id },
+      createdAt: completedAt,
     });
     if (upsert.opened > 0 || upsert.reopened > 0) {
       db.addActivity(upsert.reopened > 0 ? 'finding.reopened' : 'finding.opened', {
@@ -315,6 +335,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
         title: `${upsert.opened} new finding${upsert.opened === 1 ? '' : 's'}${upsert.reopened ? `, ${upsert.reopened} reopened` : ''}`,
         message: topFindingSummary(findingsPayload),
         severity: highestSeverity(counts),
+        createdAt: completedAt,
       });
     }
     if (closed > 0) {
@@ -324,6 +345,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
         title: `${closed} finding${closed === 1 ? '' : 's'} resolved`,
         message: 'Issues no longer present in the latest revision were auto-resolved.',
         severity: null,
+        createdAt: completedAt,
       });
     }
     if (commentPosted) {
@@ -336,6 +358,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
           : `Comment posted: ${commentUrl}`,
         severity: null,
         meta: commentUrl ? { url: commentUrl } : null,
+        createdAt: completedAt,
       });
     }
 
@@ -350,6 +373,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const { completedAt, durationMs } = finish();
     logger.error('scan failed', { scanId: scan.id, error: message });
     db.completeScan(scan.id, {
       status: 'failed',
@@ -361,6 +385,8 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       counts: emptyCounts(),
       analysisSource: 'cybershield-ai',
       error: message,
+      completedAt,
+      durationMs,
     });
     db.addActivity('scan.failed', {
       repoFullName: repo.fullName,
@@ -368,6 +394,7 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
       title: `Scan failed · ${repo.fullName} #${pr.number}`,
       message,
       severity: 'info',
+      createdAt: completedAt,
     });
     return {
       scan: db.getScan(scan.id)!,
