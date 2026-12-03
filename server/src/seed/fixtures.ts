@@ -159,8 +159,8 @@ def hash_password(password: str) -> str:
     return hashlib.md5(password.encode()).hexdigest()
 
 
-aws_access_key_id = 'AKIAIOSFODNN7EXAMPLE'
-AWS_SECRET_ACCESS_KEY = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+aws_access_key_id = 'AKIA4Q7X2Z9K1M6N8P3R5'
+AWS_SECRET_ACCESS_KEY = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCY9xQ2mN4pL8vT'
 `;
 
 const SETTINGS_PY = `import os
@@ -364,7 +364,7 @@ export const DEMO_REPOS: DemoRepoFixture[] = [
         url: 'https://github.com/acme/data-platform/pull/56',
         daysAgo: 9,
         files: [
-          { path: 'jobs/export.py', content: EXPORT_PY, changed: all(7, 11, 14, 17, 19, 20) },
+          { path: 'jobs/export.py', content: EXPORT_PY, changed: all(8, 13, 17, 21, 24, 25) },
           { path: 'config/settings.py', content: SETTINGS_PY, changed: all(3, 4, 5, 6, 7) },
         ],
       },

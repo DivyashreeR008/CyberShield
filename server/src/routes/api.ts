@@ -211,7 +211,11 @@ apiRouter.post(
       return;
     }
     const outcome = await runScan(pr.id, { trigger: 'manual' });
-    res.status(outcome.scan.status === 'failed' ? 502 : 200).json(outcome);
+    if (outcome.scan.status === 'failed') {
+      res.status(502).json({ error: outcome.scan.error ?? 'Scan failed', ...outcome });
+      return;
+    }
+    res.json(outcome);
   }),
 );
 
@@ -267,6 +271,14 @@ apiRouter.post(
 );
 
 // ── Scans ───────────────────────────────────────────────────────────────────
+
+apiRouter.get(
+  '/scans',
+  h((req, res) => {
+    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 8));
+    res.json({ items: db.recentScans(limit) });
+  }),
+);
 
 apiRouter.get(
   '/scans/:id',
@@ -392,6 +404,7 @@ apiRouter.get(
         references: rule.references ?? [],
         scope: rule.scope,
         languages: rule.languages ?? null,
+        fixExample: rule.fixExample ?? null,
         openFindings: openCounts.get(rule.id) ?? 0,
       })),
     });
