@@ -41,7 +41,7 @@ async function seed(): Promise<void> {
 
   // 1. Repositories + pull requests.
   let prCount = 0;
-  for (const repo of DEMO_REPOS) {
+  for (const [repoIndex, repo] of DEMO_REPOS.entries()) {
     const record = db.upsertRepository({
       fullName: repo.fullName,
       name: repo.name,
@@ -79,6 +79,7 @@ async function seed(): Promise<void> {
       repoFullName: repo.fullName,
       title: `Repository connected · ${repo.fullName}`,
       message: repo.description,
+      createdAt: isoDaysAgo(23 + repoIndex),
     });
   }
   console.log(`  · ${DEMO_REPOS.length} repositories, ${prCount} pull requests`);
@@ -111,8 +112,9 @@ async function seed(): Promise<void> {
       repoFullName: 'acme/payments-api',
       prNumber: 139,
       title: 'CS4004 resolved',
-      message: 'Predictable reset token replaced with crypto.randomUUID() — verified in #145.',
+      message: 'Predictable reset token replaced with crypto.randomUUID() — verified by the latest scan.',
       severity: 'high',
+      createdAt: isoDaysAgo(12),
     });
   }
 
@@ -129,6 +131,7 @@ async function seed(): Promise<void> {
       title: 'CS5018 marked false positive',
       message: 'Internal service-mesh endpoint intentionally speaks HTTP within the cluster network.',
       severity: 'medium',
+      createdAt: isoDaysAgo(2),
     });
   }
 
@@ -145,6 +148,7 @@ async function seed(): Promise<void> {
       title: 'CS6006 acknowledged',
       message: 'Build runner requires elevated privileges until the self-hosted runner hardening lands.',
       severity: 'medium',
+      createdAt: isoDaysAgo(0.5),
     });
   }
 
