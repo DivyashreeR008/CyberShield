@@ -197,10 +197,30 @@ export function PullDetailPage() {
   const scanError = scan?.status === 'failed' ? scan.error : null;
   const aiWarning = scan?.status === 'completed' && scan.error ? scan.error : null;
 
-  const tabs: Array<{ id: Tab; label: string; count: number; icon: ReactNode }> = [
+  const tabs: Array<{ id: Tab; label: ReactNode; count: number; icon: ReactNode }> = [
     { id: 'findings', label: 'Findings', count: findings.length, icon: <ShieldCheck className="h-3.5 w-3.5" /> },
-    { id: 'changes', label: 'Code changes', count: byFile.length, icon: <FileCode2 className="h-3.5 w-3.5" /> },
-    { id: 'scans', label: 'Scan history', count: scans.length, icon: <History className="h-3.5 w-3.5" /> },
+    {
+      id: 'changes',
+      label: (
+        <>
+          <span className="sm:hidden">Changes</span>
+          <span className="hidden sm:inline">Code changes</span>
+        </>
+      ),
+      count: byFile.length,
+      icon: <FileCode2 className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'scans',
+      label: (
+        <>
+          <span className="sm:hidden">History</span>
+          <span className="hidden sm:inline">Scan history</span>
+        </>
+      ),
+      count: scans.length,
+      icon: <History className="h-3.5 w-3.5" />,
+    },
   ];
 
   return (
@@ -335,11 +355,11 @@ export function PullDetailPage() {
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`relative flex shrink-0 items-center gap-2 rounded-t-lg px-3.5 py-2 text-xs font-medium transition ${
+                className={`relative flex shrink-0 items-center gap-2 rounded-t-lg px-3 py-2 text-xs font-medium transition sm:px-3.5 ${
                   tab === t.id ? 'text-cyan-100' : 'text-slate-500 hover:text-slate-300'
                 }`}
               >
-                {t.icon}
+                <span className="hidden sm:inline-flex">{t.icon}</span>
                 {t.label}
                 <span
                   className={`rounded-full border px-1.5 py-px font-mono text-[9px] ${
