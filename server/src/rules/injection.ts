@@ -141,7 +141,7 @@ el.textContent = user.name;`,
     windowRadius: 2,
     patterns: [
       /["'`][^"'`]*\.\.[/\\][^"'`]*["'`]/,
-      /\b(?:readFile|writeFile|createReadStream|createWriteStream|sendFile|download|open|include|require|path\.join|path\.resolve)\s*\(/,
+      /\b(?:readFile|writeFile|createReadStream|createWriteStream|sendFile|download|open|path\.join|path\.resolve)\s*\(/,
     ],
     require: [/\+\s*[A-Za-z_$]|\$\{|\(\s*(?:path|file|dir|folder|name|filename|target|url|resource|page|template)/i],
     exclude: [/\b(?:sanitiz|normaliz|allowlist|allow-list|basename\()/i],

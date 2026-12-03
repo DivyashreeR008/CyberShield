@@ -159,6 +159,14 @@ export function scanFile(file: FileScanInput, opts: ScanOptions = {}): RawFindin
 
     if (rule.matchPath) {
       if (!rule.matchPath.some((rx) => rx.test(file.path))) continue;
+      // Path rules can still require matching content (e.g. Dockerfile USER root).
+      if (rule.absence) {
+        if (rule.absence.test(file.content)) continue;
+      } else if (!rule.patterns.some((rx) => rx.test(file.content))) {
+        continue;
+      }
+      if (rule.exclude?.some((rx) => rx.test(file.content))) continue;
+      if (rule.require && !rule.require.every((rx) => rx.test(file.content))) continue;
       const anchor = locateAnchor(lines, rule, file.path);
       if (anchor === null) continue;
       pushFinding(rule, anchor, anchor);
@@ -220,7 +228,9 @@ export function scanFile(file: FileScanInput, opts: ScanOptions = {}): RawFindin
     taintedIds?: Set<string>,
   ): void {
     const matchText = text ?? lines[lineStart - 1] ?? '';
-    const fingerprint = findingFingerprint(rule.id, file.path, lineStart, matchText);
+    // Fingerprint on the anchored line so overlapping context windows for the
+    // same issue collapse into a single tracked finding.
+    const fingerprint = findingFingerprint(rule.id, file.path, lineStart, lines[lineStart - 1] ?? matchText);
     if (seen.has(fingerprint)) return;
     seen.add(fingerprint);
 
