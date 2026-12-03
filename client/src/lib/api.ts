@@ -1,0 +1,138 @@
+/** Typed fetch client for the CyberShield API. */
+import type {
+  ActivityEvent,
+  Finding,
+  FindingStatus,
+  HealthInfo,
+  Paged,
+  PullDetail,
+  PullRequest,
+  RepoDetail,
+  Repository,
+  RuleInfo,
+  Scan,
+  SettingsInfo,
+  Severity,
+  StatsOverview,
+  TrendPoint,
+} from './types';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+type QueryValue = string | number | boolean | undefined | null | string[];
+
+function qs(params: Record<string, QueryValue>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === '') continue;
+    if (Array.isArray(value)) {
+      if (value.length) search.set(key, value.join(','));
+    } else {
+      search.set(key, String(value));
+    }
+  }
+  const s = search.toString();
+  return s ? `?${s}` : '';
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`/api${path}`, {
+      ...init,
+      headers: {
+        ...(init?.body ? { 'content-type': 'application/json' } : {}),
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new ApiError('Cannot reach the CyberShield API — is the server running?', 0);
+  }
+  const text = await response.text();
+  let payload: unknown = null;
+  if (text) {
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      payload = null;
+    }
+  }
+  if (!response.ok) {
+    const message =
+      payload && typeof payload === 'object' && 'error' in payload
+        ? String((payload as { error: unknown }).error)
+        : `Request failed with HTTP ${response.status}`;
+    throw new ApiError(message, response.status);
+  }
+  return payload as T;
+}
+
+export const api = {
+  health: () => request<HealthInfo>('/health'),
+
+  stats: (days = 30) => request<StatsOverview>(`/stats${qs({ days })}`),
+  trends: (days = 30) => request<{ days: number; points: TrendPoint[] }>(`/trends${qs({ days })}`),
+  activity: (limit = 30) => request<{ items: ActivityEvent[] }>(`/activity${qs({ limit })}`),
+  search: (q: string) =>
+    request<{ items: Array<{ type: string; label: string; sub: string; href: string }> }>(
+      `/search${qs({ q })}`,
+    ),
+
+  repos: () => request<{ items: Repository[] }>('/repos'),
+  repo: (fullName: string) => request<RepoDetail>(`/repos/${fullName}`),
+  repoPulls: (fullName: string, params: Record<string, QueryValue> = {}) =>
+    request<Paged<PullRequest>>(`/repos/${fullName}/pulls${qs(params)}`),
+
+  pulls: (params: Record<string, QueryValue> = {}) => request<Paged<PullRequest>>(`/pulls${qs(params)}`),
+  pull: (id: string) => request<PullDetail>(`/pulls/${id}`),
+  rescan: (id: string) =>
+    request<{ scan: Scan; findings: Finding[]; opened: number; reopened: number; closed: number; error?: string }>(
+      `/pulls/${id}/scan`,
+      { method: 'POST' },
+    ),
+  publishComment: (id: string) =>
+    request<{ posted: boolean; simulated: boolean; url: string | null; body: string }>(
+      `/pulls/${id}/comment`,
+      { method: 'POST' },
+    ),
+
+  recentScans: (limit = 8) => request<{ items: Scan[] }>(`/scans${qs({ limit })}`),
+  scan: (id: string) => request<{ scan: Scan; findings: Finding[] }>(`/scans/${id}`),
+
+  findings: (params: Record<string, QueryValue> = {}) => request<Paged<Finding>>(`/findings${qs(params)}`),
+  finding: (id: string) => request<{ finding: Finding; rule: RuleInfo | null }>(`/findings/${id}`),
+  updateFindingStatus: (id: string, status: FindingStatus) =>
+    request<{ finding: Finding }>(`/findings/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+
+  rules: () => request<{ categories: Array<{ id: string; label: string }>; items: RuleInfo[] }>('/rules'),
+
+  settings: () => request<SettingsInfo>('/settings'),
+  saveSettings: (patch: Record<string, unknown>) =>
+    request<{ ok: boolean; githubToken: string; aiApiKey: string; githubWebhookSecret: string }>('/settings', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+  testGithub: (token?: string) =>
+    request<{ ok: boolean; login?: string; name?: string | null; error?: string }>('/settings/test-github', {
+      method: 'POST',
+      body: JSON.stringify({ token }),
+    }),
+  testAi: (payload: { apiKey?: string; baseUrl?: string; model?: string }) =>
+    request<{ ok: boolean; model?: string; latencyMs?: number; reply?: string; error?: string }>(
+      '/settings/test-ai',
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+};
+
+export type { Severity };
