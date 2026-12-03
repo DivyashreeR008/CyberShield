@@ -764,7 +764,7 @@ class CyberShieldDb {
           JSON.stringify(f.snippet),
           nextStatus,
           ts,
-          nextStatus === 'resolved' ? ts : null,
+          status === 'resolved' ? ts : null,
           Number(existing.occurrences) + 1,
           f.ai ? JSON.stringify(f.ai) : null,
           f.cwe ?? null,
@@ -840,6 +840,39 @@ class CyberShieldDb {
 
   findingsForScan(scanId: string): Finding[] {
     return this.all<Row>('SELECT * FROM findings WHERE scan_id = ?', scanId).map((r) => this.mapFinding(r));
+  }
+
+  findingsForPullRequest(pullRequestId: string): Finding[] {
+    return this.all<Row>(
+      'SELECT * FROM findings WHERE pull_request_id = ? ORDER BY score DESC, line_start',
+      pullRequestId,
+    ).map((r) => this.mapFinding(r));
+  }
+
+  /** Open (open + acknowledged) severity histogram for a repository. */
+  countsForRepo(repoId: string): ScanCounts {
+    return this.openCountsForRepo(repoId);
+  }
+
+  /** Open findings grouped by rule for a repository. */
+  topRulesForRepo(repoId: string, limit = 6): Array<{ ruleId: string; ruleName: string; severity: Severity; count: number }> {
+    return this.all<Row>(
+      `SELECT rule_id, rule_name, severity, COUNT(*) AS n FROM findings
+       WHERE repo_id = ? AND status IN ('open','acknowledged')
+       GROUP BY rule_id ORDER BY n DESC LIMIT ?`,
+      repoId,
+      limit,
+    ).map((r) => ({
+      ruleId: String(r.rule_id),
+      ruleName: String(r.rule_name),
+      severity: String(r.severity) as Severity,
+      count: Number(r.n),
+    }));
+  }
+
+  /** Most recent scans across the platform (dashboard feed). */
+  recentScans(limit = 8): Scan[] {
+    return this.all<Row>('SELECT * FROM scans ORDER BY started_at DESC LIMIT ?', limit).map((r) => this.mapScan(r));
   }
 
   listFindings(filter: {

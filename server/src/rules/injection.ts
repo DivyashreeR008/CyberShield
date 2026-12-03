@@ -115,7 +115,7 @@ const handler = handlers[config.action];`,
       /\bdocument\.write(?:ln)?\s*\(/,
       /\bdangerouslySetInnerHTML\s*[=:]/,
       /\binsertAdjacentHTML\s*\(/,
-      /\b(?:jquery|\$\)\.html\s*\(/,
+      /\bjQuery\s*\(|\$\([^)]*\)\.html\s*\(/,
     ],
     require: [/\+\s*[A-Za-z_$]|\$\{|\(\s*[A-Za-z_$]\w*\s*[,)]|\[\s*(?:query|search|params|user|comment|name|title|value|input)/i],
     fixExample: `// Vulnerable:  el.innerHTML = '<b>' + user.name + '</b>';

@@ -234,8 +234,8 @@ export function scanFile(file: FileScanInput, opts: ScanOptions = {}): RawFindin
       lineEnd,
       snippet: buildSnippet(lines, lineStart, lineEnd, changed),
       message: `${rule.description} ${taintSentence(taint)}`,
-      taint,
-      score: scoreFinding(severity, rule.confidence, taint),
+      taint: taint.state,
+      score: scoreFinding(severity, rule.confidence, taint.state),
       fingerprint,
       matchedText: matchText.trim().slice(0, 400),
     });

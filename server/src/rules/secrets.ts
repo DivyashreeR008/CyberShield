@@ -12,21 +12,24 @@ const PLACEHOLDER =
 export const secretRules: RuleDefinition[] = [
   {
     id: 'CS1001',
-    name: 'AWS Access Key ID exposed',
+    name: 'AWS credentials exposed',
     category: 'secrets',
     severity: 'critical',
     confidence: 'high',
     cwe: 'CWE-798',
     owasp: 'A07:2021 – Identification and Authentication Failures',
     description:
-      'An AWS access key identifier is embedded in the source code. AWS key IDs are uniquely tied to an IAM identity and make stolen credentials immediately usable.',
+      'An AWS access key identifier or secret access key is embedded in the source code. AWS key IDs are uniquely tied to an IAM identity and make stolen credentials immediately usable.',
     impact:
       'An attacker with repository access can enumerate the account and, with the paired secret key, assume the IAM role — leading to full cloud account compromise, data exfiltration and cryptomining.',
     remediation:
       'Delete and rotate the key in the AWS IAM console immediately, then load credentials from environment variables or an OIDC/instance-role provider at runtime.',
     references: ['https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html'],
     scope: 'line',
-    patterns: [/\b(?:AKIA|ASIA|ABIA|ACCA|AIDA|AROA|AIPA)[A-Z0-9]{16}\b/],
+    patterns: [
+      /\b(?:AKIA|ASIA|ABIA|ACCA|AIDA|AROA|AIPA)[A-Z0-9]{16}\b/,
+      /\baws_secret_access_key\s*[:=]\s*["'][A-Za-z0-9/+=]{30,}["']/i,
+    ],
     exclude: [PLACEHOLDER],
     fixExample: `const { S3Client } = require('@aws-sdk/client-s3');
 // Never hardcode credentials — use the ambient credential chain.
