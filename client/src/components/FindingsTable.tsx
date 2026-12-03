@@ -28,8 +28,53 @@ export function FindingsTable({
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[780px] border-collapse">
+    <>
+      {/* Mobile: stacked finding cards */}
+      <div className="divide-y divide-white/[0.04] md:hidden">
+        {findings.map((finding) => (
+          <button
+            key={finding.id}
+            type="button"
+            onClick={() => onSelect(finding)}
+            className="flex w-full flex-col gap-2 px-4 py-3.5 text-left transition active:bg-white/[0.03]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <SeverityBadge severity={finding.severity} />
+              <StatusBadge status={finding.status} />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-medium text-slate-200">{finding.ruleName}</p>
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] text-slate-500">
+                <span>
+                  {finding.file}:{finding.lineStart}
+                </span>
+                {showRepo && (
+                  <>
+                    <span className="text-slate-700">·</span>
+                    <span>
+                      {finding.repoFullName} #{finding.prNumber}
+                    </span>
+                  </>
+                )}
+                {finding.taint === 'confirmed' && (
+                  <span className="text-fuchsia-300/90">taint confirmed</span>
+                )}
+              </p>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ScorePill score={finding.score} />
+                <span className="text-[10px] text-slate-500">{CATEGORY_LABEL[finding.category]}</span>
+              </div>
+              <span className="text-[10px] text-slate-500">{timeAgo(finding.lastSeenAt)}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+
+      {/* Desktop: data table */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[640px] border-collapse">
         <thead>
           <tr className="border-b border-white/[0.06]">
             <th className="table-head px-4 py-2.5">Severity</th>
@@ -96,8 +141,9 @@ export function FindingsTable({
               </td>
             </tr>
           ))}
-        </tbody>
-      </table>
-    </div>
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

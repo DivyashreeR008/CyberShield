@@ -148,12 +148,17 @@ export function TrendChart({ points, height = 188 }: { points: TrendPoint[]; hei
             })}
           </div>
         </div>
-        <div className="mt-2 flex justify-between font-mono text-[9px] text-slate-600">
-          {buckets
-            .filter((_, i) => i % labelEvery === 0 || i === buckets.length - 1)
-            .map((b) => (
-              <span key={b.start}>{dayLabel(b.start)}</span>
-            ))}
+        <div className="mt-2 flex font-mono text-[9px] text-slate-600">
+          {buckets.map((b, i) => (
+            <span
+              key={b.start}
+              className={`flex-1 whitespace-nowrap ${
+                i === 0 ? 'text-left' : i === buckets.length - 1 ? 'text-right' : 'text-center'
+              }`}
+            >
+              {i % labelEvery === 0 || i === buckets.length - 1 ? dayLabel(b.start) : ''}
+            </span>
+          ))}
         </div>
       </div>
     </div>

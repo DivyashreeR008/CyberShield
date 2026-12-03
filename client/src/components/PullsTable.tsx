@@ -17,8 +17,49 @@ export function PullsTable({ pulls, showRepo = true }: { pulls: PullRequest[]; s
   }
 
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[760px] border-collapse">
+    <>
+      {/* Mobile: stacked pull request cards */}
+      <div className="divide-y divide-white/[0.04] md:hidden">
+        {pulls.map((pr) => {
+          const total = totalFindings(pr.findingCounts);
+          return (
+            <Link
+              key={pr.id}
+              to={`/pulls/${pr.id}`}
+              className="block px-4 py-3.5 transition active:bg-white/[0.03]"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[13px] font-medium text-slate-200">{pr.title}</p>
+                  <p className="mt-0.5 flex items-center gap-1.5 truncate font-mono text-[10px] text-slate-500">
+                    <GitPullRequest className="h-3 w-3 shrink-0" />
+                    {showRepo && <span>{pr.repoFullName}</span>}
+                    <span className="text-slate-600">#{pr.number}</span>
+                  </p>
+                </div>
+                <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-600" />
+              </div>
+              <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <div className="flex items-center gap-1.5">
+                  <GradeBadge grade={pr.riskGrade} />
+                  <span className="font-mono text-[10px] text-slate-500">{pr.riskScore}</span>
+                </div>
+                {total > 0 ? (
+                  <SeverityCounts counts={pr.findingCounts} />
+                ) : (
+                  <span className="text-xs text-emerald-300/80">Clean</span>
+                )}
+                <PrStateBadge state={pr.state} />
+                <span className="ml-auto text-[10px] text-slate-500">{timeAgo(pr.updatedAt)}</span>
+              </div>
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* Desktop: data table */}
+      <div className="hidden overflow-x-auto md:block">
+        <table className="w-full min-w-[700px] border-collapse">
         <thead>
           <tr className="border-b border-white/[0.06]">
             <th className="table-head px-4 py-2.5">Pull request</th>
@@ -93,8 +134,9 @@ export function PullsTable({ pulls, showRepo = true }: { pulls: PullRequest[]; s
               </tr>
             );
           })}
-        </tbody>
-      </table>
-    </div>
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }
