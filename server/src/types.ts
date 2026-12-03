@@ -72,10 +72,17 @@ export interface RuleDefinition {
    *  - `file`   : the entire file content (or file path via `matchPath`)
    */
   scope: 'line' | 'window' | 'file';
-  /** Regexes matched against the line / window / file text. */
+  /** Regexes matched against the line / window / file text (any-of). */
   patterns: RegExp[];
+  /** Additional conditions that must ALL match the candidate text. */
+  require?: RegExp[];
   /** Optional exclusions — when matched, the candidate is skipped. */
   exclude?: RegExp[];
+  /**
+   * File-scope only: report when this pattern is ABSENT from the file
+   * (e.g. "Dockerfile has no USER directive").
+   */
+  absence?: RegExp;
   /** Context lines around a `window` scope match (default 4). */
   windowRadius?: number;
   /** Restrict the rule to these languages (extension keys). Omit for all. */
