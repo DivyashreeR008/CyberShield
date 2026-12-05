@@ -304,6 +304,7 @@ export interface StatsOverview {
     autoScans: number;
     webhookScans: number;
     manualScans: number;
+    demoScans: number;
     commentsPosted: number;
   };
   severityDist: ScanCounts;
