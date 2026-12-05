@@ -1,0 +1,72 @@
+name: Feature request
+description: Propose a scoped improvement to CyberShield.
+title: "[Feature]: "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement. Please keep the proposal scoped and explain the user problem before the implementation.
+
+        For security vulnerabilities, use the private reporting link in the issue chooser instead of this form.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What user problem does this solve? Who benefits?
+      placeholder: "As a security reviewer, I need ..."
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the behavior or change you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds or other designs have you considered?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Server / API
+        - Scanner / detection rules
+        - AI analysis
+        - GitHub integration
+        - Security Center UI
+        - Database / data
+        - Documentation
+        - DevOps / deployment
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Suggested acceptance criteria
+      description: How would we know the change is complete?
+      placeholder: |
+        - [ ] ...
+        - [ ] ...
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Mockups, links, related issues, or implementation notes.
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I have described the problem before the implementation.
+          required: true
+        - label: This is not a security vulnerability; I will use the private reporting link for security issues.
+          required: true

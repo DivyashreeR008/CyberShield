@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Contributor guide
+    url: https://github.com/DivyashreeR008/CyberShield/blob/main/CONTRIBUTING.md
+    about: Setup, workflow, testing, and pull request expectations.
+  - name: KWoC 2026 project ideas
+    url: https://github.com/DivyashreeR008/CyberShield/issues?q=is%3Aissue+label%3A%22KWoC+2026%22
+    about: Browse scoped beginner, intermediate, and advanced issues for KWoC 2026.
+  - name: Report a security vulnerability privately
+    url: https://github.com/DivyashreeR008/CyberShield/security/advisories/new
+    about: Please do not disclose security vulnerabilities in a public issue.

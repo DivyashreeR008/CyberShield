@@ -287,8 +287,27 @@ CyberShield/
 - The AI provider is intentionally failure-tolerant: the built-in engine always produces a result, so an unavailable LLM cannot block a pull request.
 - The seed command forwards arguments correctly: `npm run seed -- --force`.
 
+## Contributing
+
+CyberShield welcomes contributions from the KWoC 2026 community and from anyone interested in application security and developer tooling.
+
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, workflow, testing, and pull request expectations.
+- Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) in all project spaces.
+- Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+- See [ROADMAP.md](ROADMAP.md) and the [KWoC 2026 issue board](https://github.com/DivyashreeR008/CyberShield/issues?q=is%3Aissue+label%3A%22KWoC+2026%22).
+- Use the GitHub issue forms and pull request template in `.github/`.
+
+Before opening a pull request, run:
+
+```bash
+npm test
+npm run typecheck
+npm run build
+```
+
 ## Security and Limitations
 
+- **Responsible disclosure:** please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
 - **Local-first:** in offline AI mode, source code and findings never leave the machine. SQLite data and tokens stay under `data/`.
 - **Secrets:** tokens are stored in the local database and masked in API responses. Protect the database file and use a dedicated, least-privilege GitHub token.
 - **No built-in user authentication:** the Security Center is designed as a single-tenant local/team tool. Put it behind an authenticated reverse proxy or private network before exposing it publicly.
