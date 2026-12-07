@@ -122,3 +122,172 @@ test('scanFiles aggregates files and sorts findings by risk score', () => {
   assert.equal(result.findings[0].rule.severity, 'critical');
   assert.ok(result.findings[0].score >= result.findings.at(-1)!.score);
 });
+
+function nosqlFindings(lines: string[], changedLines?: number[]) {
+  const findings = scanFile({
+    path: 'src/routes/users.ts',
+    content: lines.join('\n'),
+    changedLines: changedLines ?? lines.map((_, i) => i + 1),
+  });
+  return findings.filter((f) => f.rule.id === 'CS2012');
+}
+
+test('detects NoSQL injection through untrusted query objects (CS2012)', () => {
+  const cases: Array<{ name: string; lines: string[]; line: number }> = [
+    {
+      name: '$where with a request value',
+      lines: [
+        'export async function search(req, res) {',
+        "  const docs = await db.collection('users').find({ $where: req.query.q }).toArray();",
+        '  res.json(docs);',
+        '}',
+      ],
+      line: 2,
+    },
+    {
+      name: 'request body as the whole filter',
+      lines: [
+        'export async function login(req, res) {',
+        '  const user = await User.findOne(req.body);',
+        '  res.json(user);',
+        '}',
+      ],
+      line: 2,
+    },
+    {
+      name: 'uncast request field in the filter',
+      lines: [
+        'export async function login(req, res) {',
+        '  const user = await User.findOne({ email: req.body.email, password: req.body.password });',
+        '}',
+      ],
+      line: 2,
+    },
+    {
+      name: 'request data spread into the filter',
+      lines: [
+        'export async function list(req, res) {',
+        '  const filter = { ...req.query, tenant: res.locals.tenant };',
+        '  const orders = await Order.find(filter);',
+        '}',
+      ],
+      line: 2,
+    },
+    {
+      name: 'operator value from a request-derived variable',
+      lines: [
+        'export async function search(req, res) {',
+        '  const term = req.query.term;',
+        "  const items = await Item.find({ name: { $regex: term, $options: 'i' } });",
+        '}',
+      ],
+      line: 3,
+    },
+    {
+      name: 'JSON.parse of a query parameter as the filter',
+      lines: [
+        'export async function list(req, res) {',
+        '  const rows = await Report.find(JSON.parse(req.query.filter));',
+        '}',
+      ],
+      line: 2,
+    },
+    {
+      name: 'request body as an update',
+      lines: [
+        'export async function update(req, res) {',
+        '  await User.updateOne({ _id: String(req.params.id) }, req.body);',
+        '}',
+      ],
+      line: 2,
+    },
+  ];
+
+  for (const c of cases) {
+    const findings = nosqlFindings(c.lines);
+    assert.equal(findings.length, 1, `${c.name}: expected one CS2012 finding`);
+    assert.equal(findings[0].lineStart, c.line, `${c.name}: wrong line anchor`);
+    assert.equal(findings[0].taint, 'confirmed', `${c.name}: expected confirmed taint`);
+  }
+
+  const rule = nosqlFindings(['const u = await User.findOne(req.body);'])[0].rule;
+  assert.equal(rule.category, 'injection');
+  assert.equal(rule.severity, 'high');
+  assert.equal(rule.cwe, 'CWE-943');
+  assert.match(rule.owasp ?? '', /A03:2021/);
+});
+
+test('does not flag cast, sanitised or static NoSQL queries (CS2012)', () => {
+  const safe: Array<{ name: string; lines: string[] }> = [
+    {
+      name: 'explicit string cast',
+      lines: [
+        'export async function find(req, res) {',
+        '  const user = await User.findOne({ email: String(req.query.email) });',
+        '}',
+      ],
+    },
+    {
+      name: 'static query',
+      lines: [
+        'export async function adults() {',
+        "  return User.find({ age: { $gt: 18 }, status: 'active' });",
+        '}',
+      ],
+    },
+    {
+      name: 'static query next to request data',
+      lines: [
+        'export async function page(req, res) {',
+        '  const page = Number(req.query.page);',
+        '  const users = await User.find({ active: true }).skip(page * 20);',
+        '}',
+      ],
+    },
+    {
+      name: 'cast operator value',
+      lines: [
+        'export async function priced(req, res) {',
+        '  const items = await Item.find({ price: { $gte: Number(req.query.min) } });',
+        '}',
+      ],
+    },
+    {
+      name: 'mongo-sanitize',
+      lines: [
+        "import sanitize from 'mongo-sanitize';",
+        'export async function login(req, res) {',
+        '  const user = await User.findOne(sanitize(req.body));',
+        '}',
+      ],
+    },
+    {
+      name: 'operator without any request data',
+      lines: [
+        'export async function recent(since) {',
+        '  return Event.find({ createdAt: { $gt: since } });',
+        '}',
+      ],
+    },
+  ];
+
+  for (const c of safe) {
+    assert.equal(nosqlFindings(c.lines).length, 0, `${c.name}: unexpected CS2012 finding`);
+  }
+});
+
+test('CS2012 is scoped to the pull request diff', () => {
+  const lines = [
+    'export async function login(req, res) {',
+    '  const user = await User.findOne(req.body);',
+    '  res.json(user);',
+    '}',
+    '',
+    'export function health(req, res) {',
+    "  res.json({ status: 'ok' });",
+    '}',
+  ];
+  // A change outside the rule's context window does not report the untouched query.
+  assert.equal(nosqlFindings(lines, [7]).length, 0);
+  assert.equal(nosqlFindings(lines, [2]).length, 1);
+});

@@ -136,13 +136,20 @@ test('CyberShield API and scan pipeline', async (t) => {
   await t.test('rule catalog exposes all rules with open-finding counts', async () => {
     const { res, body } = await api<{
       categories: Array<{ id: string; label: string }>;
-      items: Array<{ id: string; severity: string; openFindings: number }>;
+      items: Array<{ id: string; severity: string; openFindings: number; cwe?: string; owasp?: string }>;
     }>('/api/rules');
+    const { ALL_RULES } = await import('../src/rules/index.js');
 
     assert.equal(res.status, 200);
     assert.equal(body.categories.length, 7);
-    assert.equal(body.items.length, 64);
+    assert.equal(body.items.length, ALL_RULES.length);
     assert.ok(body.items.some((rule) => rule.id === 'CS1001' && rule.openFindings > 0));
+
+    const nosql = body.items.find((rule) => rule.id === 'CS2012');
+    assert.ok(nosql, 'expected the CS2012 NoSQL injection rule');
+    assert.equal(nosql.severity, 'high');
+    assert.equal(nosql.cwe, 'CWE-943');
+    assert.match(nosql.owasp ?? '', /A03:2021/);
   });
 
   await t.test('pull request list and detail return scanned results', async () => {
