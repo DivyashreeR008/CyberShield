@@ -193,6 +193,7 @@ Copy `.env.example` to `.env` and adjust values. Environment values initialize t
 | `PORT` | `4000` | API / production UI port |
 | `HOST` | `127.0.0.1` | Bind address |
 | `NODE_ENV` | `development` | `development`, `production`, or `test` |
+| `CORS_ORIGINS` | — | Comma-separated origins allowed to call the API cross-origin. Empty: the Vite dev server outside production, same-origin only in production. Wildcards are rejected |
 | `DATABASE_URL` | `./data/cybershield.db` | SQLite file path (absolute or relative to the project root) |
 | `GITHUB_TOKEN` | — | Personal access token for PR files and comments |
 | `GITHUB_WEBHOOK_SECRET` | — | HMAC secret for GitHub webhook verification |
@@ -311,7 +312,8 @@ npm run build
 - **Local-first:** in offline AI mode, source code and findings never leave the machine. SQLite data and tokens stay under `data/`.
 - **Secrets:** tokens are stored in the local database and masked in API responses. Protect the database file and use a dedicated, least-privilege GitHub token.
 - **No built-in user authentication:** the Security Center is designed as a single-tenant local/team tool. Put it behind an authenticated reverse proxy or private network before exposing it publicly.
-- **Webhook hardening:** HMAC verification is mandatory when a secret is configured; the endpoint rejects unsigned deliveries. Rate limiting and Helmet are enabled.
+- **Webhook hardening:** HMAC verification is mandatory when a secret is configured; the endpoint rejects unsigned deliveries. Rate limiting is enabled.
+- **HTTP hardening:** CORS is limited to the `CORS_ORIGINS` allow-list (same-origin only in production by default; unknown origins never receive `Access-Control-Allow-Origin`). Helmet sends a strict Content Security Policy (`'self'` only, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a restrictive `Permissions-Policy`; HSTS is sent in production only.
 - **Findings are candidates, not verdicts:** CyberShield combines static rules with AI explanations. Review each finding in context before acting.
 - **Not a full SAST/SCA replacement:** the rule engine focuses on high-signal issues in changed code. Pair it with dependency scanning, container scanning, and runtime protections for defense in depth.
 
