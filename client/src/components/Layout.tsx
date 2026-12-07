@@ -52,12 +52,14 @@ function Logo() {
 function NavList({
   openFindings,
   onNavigate,
+  ariaLabel = 'Primary navigation',
 }: {
   openFindings?: number;
   onNavigate?: () => void;
+  ariaLabel?: string;
 }) {
   return (
-    <nav className="space-y-0.5">
+    <nav aria-label={ariaLabel} className="space-y-0.5">
       {NAV_ITEMS.map((item) => {
         const Icon = item.icon;
         return (
@@ -283,6 +285,7 @@ export function Layout() {
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
   const stats = useApi(() => api.stats(7), [location.pathname]);
   const health = useApi(() => api.health(), []);
 
@@ -316,13 +319,13 @@ export function Layout() {
   const grade = stats.data?.riskGrade;
   const aiMode = health.data?.aiMode ?? 'offline';
 
-  const sidebarBody = (
+  const renderSidebarBody = (navLabel: string) => (
     <>
       <div className="flex-1 overflow-y-auto px-3 py-5">
         <p className="px-3 pb-2 text-[9px] font-semibold uppercase tracking-[0.2em] text-slate-600">
           Workspace
         </p>
-        <NavList openFindings={openFindings} onNavigate={() => setMobileOpen(false)} />
+        <NavList openFindings={openFindings} onNavigate={() => setMobileOpen(false)} ariaLabel={navLabel} />
         <div className="mt-6 px-1">
           {stats.data ? (
             <RiskCard score={score} grade={grade} />
@@ -356,11 +359,25 @@ export function Layout() {
 
   return (
     <div className="min-h-screen">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-white/[0.06] bg-[#070e18]/85 backdrop-blur-xl lg:flex">
+      <a
+        href="#main-content"
+        className="skip-link"
+        onClick={(e) => {
+          e.preventDefault();
+          mainRef.current?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
+
+      <aside
+        aria-label="Workspace sidebar"
+        className="fixed inset-y-0 left-0 z-40 hidden w-[248px] flex-col border-r border-white/[0.06] bg-[#070e18]/85 backdrop-blur-xl lg:flex"
+      >
         <div className="flex h-16 shrink-0 items-center border-b border-white/[0.05] px-5">
           <Logo />
         </div>
-        {sidebarBody}
+        {renderSidebarBody('Primary navigation')}
       </aside>
 
       <div className="lg:pl-[248px]">
@@ -415,7 +432,12 @@ export function Layout() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+        <main
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1440px] px-4 py-6 focus:outline-none sm:px-6 lg:px-8 lg:py-8"
+        >
           <Outlet />
         </main>
 
@@ -436,7 +458,12 @@ export function Layout() {
             className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-fade"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="absolute inset-y-0 left-0 flex w-[286px] flex-col border-r border-white/10 bg-[#08101b] shadow-2xl animate-fade">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mobile navigation"
+            className="absolute inset-y-0 left-0 flex w-[286px] flex-col border-r border-white/10 bg-[#08101b] shadow-2xl animate-fade"
+          >
             <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/[0.06] px-5">
               <Logo />
               <button
@@ -447,8 +474,8 @@ export function Layout() {
                 <X className="h-4 w-4" />
               </button>
             </div>
-            {sidebarBody}
-          </aside>
+            {renderSidebarBody('Mobile navigation')}
+          </div>
         </div>
       )}
 

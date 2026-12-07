@@ -54,6 +54,10 @@
 }
 
 @layer components {
+  .skip-link {
+    @apply sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:border focus:border-cyan-400/50 focus:bg-[#0a1320] focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-cyan-100 focus:shadow-lg focus:outline-none;
+  }
+
   .panel {
     @apply relative rounded-xl border border-white/[0.07] bg-[#0c1522]/85;
     box-shadow:
