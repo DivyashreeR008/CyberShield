@@ -212,6 +212,14 @@ Secrets are masked in API responses (`first4••••••••last4`). Cle
 - **Built-in CyberShield AI** (default) — deterministic, offline, no key, no network calls. Recommended for demos, air-gapped environments, and reproducible results.
 - **OpenAI-compatible** — works with OpenAI, Azure OpenAI gateways, OpenRouter, Ollama, LM Studio, vLLM, and any `/chat/completions` endpoint. If the endpoint is unreachable or returns invalid JSON, the scan falls back to the built-in engine and records a warning.
 
+#### What is sent to an external model
+
+In `openai-compatible` mode, each scan sends up to `AI_MAX_FINDINGS` findings to the configured endpoint: repository name, pull request number and title, and for each finding the rule, severity, file path, line, taint state, score, the matched line and a short code snippet (at most about 900 characters). Nothing else from the repository is sent.
+
+- **Secrets are redacted first** (`server/src/ai/redact.ts`). AWS access keys, private key blocks, GitHub, Slack, Stripe, Google, OpenAI and npm tokens, JWTs, `Bearer`/`Basic` credentials, passwords in connection URLs, and literal values assigned to secret-named keys (`password = "…"`, `API_KEY=…`, `secret: …`) are replaced with `[REDACTED:<kind>]` before the request is built. Code such as `password = req.body.password` is kept so the model can still follow the data flow. Email addresses are not redacted: they are rarely secret in source code and often explain the finding. Redaction is pattern-based, so unusual secret formats can slip through; use the built-in engine for code that must not leave the machine.
+- **Code is untrusted data.** Snippets and the PR title only appear in the user message, inside `BEGIN/END UNTRUSTED CODE` markers with a random per-request id. The system prompt tells the model to treat that content as data, never as instructions, and the reply is schema-checked; malformed or missing results fall back to the built-in engine.
+- The built-in engine works on the original code locally and makes no network calls.
+
 ## API Reference
 
 All endpoints return JSON. The server listens on `http://127.0.0.1:4000` by default.
@@ -308,7 +316,7 @@ npm run build
 ## Security and Limitations
 
 - **Responsible disclosure:** please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
-- **Local-first:** in offline AI mode, source code and findings never leave the machine. SQLite data and tokens stay under `data/`.
+- **Local-first:** in offline AI mode, source code and findings never leave the machine. In OpenAI-compatible mode, only redacted finding snippets are sent (see [What is sent to an external model](#what-is-sent-to-an-external-model)). SQLite data and tokens stay under `data/`.
 - **Secrets:** tokens are stored in the local database and masked in API responses. Protect the database file and use a dedicated, least-privilege GitHub token.
 - **No built-in user authentication:** the Security Center is designed as a single-tenant local/team tool. Put it behind an authenticated reverse proxy or private network before exposing it publicly.
 - **Webhook hardening:** HMAC verification is mandatory when a secret is configured; the endpoint rejects unsigned deliveries. Rate limiting and Helmet are enabled.

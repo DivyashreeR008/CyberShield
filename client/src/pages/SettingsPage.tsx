@@ -481,6 +481,12 @@ export function SettingsPage() {
                       Limits how many findings are sent to the LLM per scan to control cost.
                     </span>
                   </label>
+                  <p className="text-[11px] leading-relaxed text-slate-400 sm:col-span-2">
+                    Sent to this endpoint per finding: rule, file, line, the matched line and a short code
+                    snippet, plus the PR title. Tokens, keys and passwords are replaced with
+                    [REDACTED] placeholders first, and code is marked as untrusted data so instructions in
+                    comments are ignored.
+                  </p>
                 </div>
               )}
 
