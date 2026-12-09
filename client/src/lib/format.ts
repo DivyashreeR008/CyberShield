@@ -1,5 +1,49 @@
 /** Display helpers: severity/status theming, dates, formatting. */
-import type { FindingStatus, RiskGrade, RuleCategory, Severity } from './types';
+import type { FindingStatus, Repository, RiskGrade, RuleCategory, Severity } from './types';
+
+export type RepositorySort = 'risk' | 'name' | 'lastScan' | 'findings';
+
+export function isRepositorySort(value: string | null): value is RepositorySort {
+  return value === 'risk' || value === 'name' || value === 'lastScan' || value === 'findings';
+}
+
+export function filterRepos(repos: Repository[], query: string): Repository[] {
+  const search = query.trim().toLowerCase();
+  if (!search) return repos;
+
+  return repos.filter((repo) =>
+    [repo.fullName, repo.description, repo.language]
+      .some((value) => value?.toLowerCase().includes(search)),
+  );
+}
+
+export function sortRepos(repos: Repository[], sort: RepositorySort): Repository[] {
+  const byName = (left: Repository, right: Repository) =>
+    left.fullName.localeCompare(right.fullName) || left.id.localeCompare(right.id);
+  const scanTime = (repo: Repository) => {
+    if (!repo.lastScanAt) return null;
+    const time = Date.parse(repo.lastScanAt);
+    return Number.isNaN(time) ? null : time;
+  };
+
+  return [...repos].sort((left, right) => {
+    if (sort === 'name') return byName(left, right);
+
+    let comparison = 0;
+    if (sort === 'risk') {
+      comparison = (right.riskScore ?? 0) - (left.riskScore ?? 0);
+    } else if (sort === 'findings') {
+      comparison = totalFindings(right.counts ?? {}) - totalFindings(left.counts ?? {});
+    } else {
+      const leftTime = scanTime(left);
+      const rightTime = scanTime(right);
+      comparison = leftTime === null ? (rightTime === null ? 0 : 1)
+        : rightTime === null ? -1
+          : rightTime - leftTime;
+    }
+    return comparison || byName(left, right);
+  });
+}
 
 export const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
