@@ -6,11 +6,10 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { config } from './config';
 import { logger } from './logger';
+import { securityMiddleware } from './security';
 import { apiRouter } from './routes/api';
 import { webhookRouter } from './routes/webhooks';
 
@@ -20,12 +19,10 @@ export function createApp(): Express {
   app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
-  app.use(
-    helmet({
-      crossOriginResourcePolicy: { policy: 'same-origin' },
-    }),
-  );
-  app.use(cors());
+  for (const { value, reason } of config.corsOriginsRejected) {
+    logger.warn('ignoring CORS_ORIGINS entry', { value, reason });
+  }
+  app.use(securityMiddleware({ nodeEnv: config.nodeEnv, corsOrigins: config.corsOrigins }));
   app.use(
     rateLimit({
       windowMs: 60_000,
