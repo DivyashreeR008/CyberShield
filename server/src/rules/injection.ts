@@ -1,7 +1,7 @@
 /**
  * CyberShield rule category: injection vulnerabilities.
  * SQL injection, command injection, code execution, XSS, path traversal,
- * deserialization, SSRF, template/header/LDAP/XPath injection.
+ * deserialization, SSRF, template/header/LDAP/XPath and NoSQL injection.
  */
 import type { RuleDefinition } from '../types';
 
@@ -297,5 +297,51 @@ const filter = \`(uid=\${escapeFilterValue(username)})\`;`,
 const safe = username.replace(/["']/g, '');`,
     exploitTemplate:
       'The XPath expression at {file}:{line} includes `{matched}`. A payload of \' or \'1\'=\'1 matches every node, defeating XML-based access control.',
+  },
+  {
+    id: 'CS2012',
+    name: 'NoSQL injection via untrusted query object',
+    category: 'injection',
+    severity: 'high',
+    confidence: 'medium',
+    cwe: 'CWE-943',
+    owasp: 'A03:2021 – Injection',
+    description:
+      'A MongoDB/Mongoose query or update is built from request data: the request object is passed as the filter, spread into it, used as an uncast field value, or used as the value of a query operator such as $where, $ne, $gt or $regex.',
+    impact:
+      'Request bodies and query strings can carry objects, not just strings. An attacker sends {"password": {"$ne": null}} to bypass a login check, uses $gt/$regex to enumerate or extract data, or injects JavaScript through $where.',
+    remediation:
+      'Build filters field by field from validated, type-cast values (String(), Number(), a schema validator), never from the raw request object. Strip operator keys with mongo-sanitize / express-mongo-sanitize or enable Mongoose sanitizeFilter, and never use $where with user input.',
+    references: [
+      'https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/07-Input_Validation_Testing/05.6-Testing_for_NoSQL_Injection',
+      'https://mongoosejs.com/docs/api/mongoose.html#Mongoose.prototype.sanitizeFilter()',
+    ],
+    scope: 'window',
+    windowRadius: 2,
+    patterns: [
+      // The request object (or a JSON.parse of it) is the filter / update itself.
+      /\.(?:find|findOne|findById|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|replaceOne|countDocuments|exists|distinct|where|aggregate)\s*\(\s*(?:JSON\.parse\s*\(\s*)?(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b(?:\.[A-Za-z_$][\w$]*)*\s*[,)]/,
+      // The request object used as the update / replacement document.
+      /\.(?:updateOne|updateMany|findOneAndUpdate|findByIdAndUpdate|replaceOne|findOneAndReplace)\s*\([^;]*?,\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b(?:\.[A-Za-z_$][\w$]*)*\s*[,)]/,
+      // A query operator whose value is an expression (not a literal or an explicit cast).
+      /["']?\$(?:where|ne|eq|gt|gte|lt|lte|in|nin|regex|expr|function|accumulator)["']?\s*:\s*(?!(?:String|Number|parseInt|parseFloat|Boolean)\s*\()(?:[A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)*/,
+      // A filter field taken from the request without a cast ({ email: req.body.email }).
+      /\.(?:find|findOne|findOneAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|replaceOne|countDocuments|exists)\s*\(\s*\{[^}]*?[\w$'"]\s*:\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b/,
+      // Request data spread into a query object.
+      /\.\.\.\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b/,
+    ],
+    require: [
+      /\b(?:ctx\.request|req|request|ctx)\.(?:body|query|params|cookies)\b/,
+      /\.(?:find|findOne|findById|findOneAndUpdate|findByIdAndUpdate|findOneAndDelete|findOneAndReplace|updateOne|updateMany|deleteOne|deleteMany|replaceOne|countDocuments|exists|distinct|where|aggregate)\s*\(|["']?\$(?:where|ne|eq|gt|gte|lt|lte|in|nin|regex|expr|function|accumulator)["']?\s*:/,
+    ],
+    exclude: [/\b(?:mongo-?sanitize|mongoSanitize|sanitizeFilter|sanitize\s*\()/i],
+    fixExample: `// Vulnerable:  const user = await User.findOne(req.body);
+// Vulnerable:  db.collection('users').find({ $where: req.query.q });
+// Fixed — build the filter from validated, cast fields:
+const user = await User.findOne({ email: String(req.body.email) });
+// …and/or strip operator keys globally:
+mongoose.set('sanitizeFilter', true);`,
+    exploitTemplate:
+      'The query at {file}:{line} uses `{matched}` straight from the request. Sending a JSON body such as {"email": "admin@example.com", "password": {"$ne": null}} matches any password and bypasses authentication; $regex or $where payloads let the attacker extract or brute-force data.',
   },
 ];
