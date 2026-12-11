@@ -141,7 +141,8 @@ test('CyberShield API and scan pipeline', async (t) => {
 
     assert.equal(res.status, 200);
     assert.equal(body.categories.length, 7);
-    assert.equal(body.items.length, 64);
+    assert.equal(body.items.length, 65);
+    assert.ok(body.items.some((rule) => rule.id === 'CS5019'));
     assert.ok(body.items.some((rule) => rule.id === 'CS1001' && rule.openFindings > 0));
   });
 
