@@ -46,6 +46,7 @@ before(async () => {
   process.env.DATABASE_URL = path.join(tmpDir, 'cybershield-test.db');
   process.env.GITHUB_WEBHOOK_SECRET = 'test-webhook-secret';
   process.env.GITHUB_AUTO_SCAN = 'true';
+  delete process.env.CORS_ORIGINS;
 
   ({ createApp } = await import('../src/app.js'));
   ({ db } = await import('../src/db.js'));
@@ -136,14 +137,21 @@ test('CyberShield API and scan pipeline', async (t) => {
   await t.test('rule catalog exposes all rules with open-finding counts', async () => {
     const { res, body } = await api<{
       categories: Array<{ id: string; label: string }>;
-      items: Array<{ id: string; severity: string; openFindings: number }>;
+      items: Array<{ id: string; severity: string; openFindings: number; cwe?: string; owasp?: string }>;
     }>('/api/rules');
+    const { ALL_RULES } = await import('../src/rules/index.js');
 
     assert.equal(res.status, 200);
     assert.equal(body.categories.length, 7);
-    assert.equal(body.items.length, 65);
+    assert.equal(body.items.length, ALL_RULES.length);
     assert.ok(body.items.some((rule) => rule.id === 'CS5019'));
     assert.ok(body.items.some((rule) => rule.id === 'CS1001' && rule.openFindings > 0));
+
+    const nosql = body.items.find((rule) => rule.id === 'CS2012');
+    assert.ok(nosql, 'expected the CS2012 NoSQL injection rule');
+    assert.equal(nosql.severity, 'high');
+    assert.equal(nosql.cwe, 'CWE-943');
+    assert.match(nosql.owasp ?? '', /A03:2021/);
   });
 
   await t.test('pull request list and detail return scanned results', async () => {
@@ -306,5 +314,59 @@ test('CyberShield API and scan pipeline', async (t) => {
     const { res, body } = await api<{ error: string }>('/api/does-not-exist');
     assert.equal(res.status, 404);
     assert.match(body.error, /Unknown endpoint/);
+  });
+});
+
+test('HTTP security policy', async (t) => {
+  await t.test('allows the Vite dev server origin outside production', async () => {
+    const res = await fetch(`${base}/api/health`, { headers: { origin: 'http://localhost:5173' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), 'http://localhost:5173');
+    assert.match(res.headers.get('vary') ?? '', /Origin/);
+  });
+
+  await t.test('does not grant CORS to unknown origins', async () => {
+    const res = await fetch(`${base}/api/health`, { headers: { origin: 'https://evil.example' } });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('access-control-allow-origin'), null);
+
+    const preflight = await fetch(`${base}/api/settings`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'https://evil.example',
+        'access-control-request-method': 'PUT',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+    assert.equal(preflight.headers.get('access-control-allow-origin'), null);
+  });
+
+  await t.test('answers preflight requests from allowed origins', async () => {
+    const res = await fetch(`${base}/api/settings`, {
+      method: 'OPTIONS',
+      headers: {
+        origin: 'http://127.0.0.1:5173',
+        'access-control-request-method': 'PUT',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+    assert.equal(res.status, 204);
+    assert.equal(res.headers.get('access-control-allow-origin'), 'http://127.0.0.1:5173');
+    assert.match(res.headers.get('access-control-allow-methods') ?? '', /PUT/);
+    assert.match(res.headers.get('access-control-allow-headers') ?? '', /Content-Type/);
+  });
+
+  await t.test('sends the security headers', async () => {
+    const res = await fetch(`${base}/api/health`);
+    const csp = res.headers.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'self'/);
+    assert.match(csp, /script-src 'self'/);
+    assert.match(csp, /frame-ancestors 'none'/);
+    assert.doesNotMatch(csp, /unsafe-inline|unsafe-eval/);
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(res.headers.get('permissions-policy') ?? '', /camera=\(\)/);
+    // HSTS is production-only.
+    assert.equal(res.headers.get('strict-transport-security'), null);
   });
 });

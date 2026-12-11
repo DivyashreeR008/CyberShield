@@ -6,6 +6,7 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { resolveCorsOrigins } from './security';
 
 const ROOT = findProjectRoot(__dirname);
 
@@ -65,6 +66,10 @@ export interface ServerConfig {
   port: number;
   host: string;
   nodeEnv: 'development' | 'production' | 'test';
+  /** Browser origins allowed to call the API cross-origin (`CORS_ORIGINS`). */
+  corsOrigins: string[];
+  /** `CORS_ORIGINS` entries that were ignored, with the reason. */
+  corsOriginsRejected: { value: string; reason: string }[];
   databasePath: string;
   githubToken: string;
   githubWebhookSecret: string;
@@ -83,6 +88,8 @@ const nodeEnvRaw = str('NODE_ENV', 'development');
 const nodeEnv: ServerConfig['nodeEnv'] =
   nodeEnvRaw === 'production' ? 'production' : nodeEnvRaw === 'test' ? 'test' : 'development';
 
+const cors = resolveCorsOrigins(str('CORS_ORIGINS'), nodeEnv);
+
 const databaseUrl = str('DATABASE_URL', '');
 const databasePath = databaseUrl
   ? path.isAbsolute(databaseUrl)
@@ -95,6 +102,8 @@ export const config: ServerConfig = {
   port: int('PORT', 4000),
   host: str('HOST', '127.0.0.1'),
   nodeEnv,
+  corsOrigins: cors.origins,
+  corsOriginsRejected: cors.rejected,
   databasePath,
   githubToken: str('GITHUB_TOKEN'),
   githubWebhookSecret: str('GITHUB_WEBHOOK_SECRET'),

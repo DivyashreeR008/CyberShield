@@ -158,15 +158,15 @@ The fixture catalog lives in `server/src/seed/fixtures.ts`; the seeder is `serve
 | Category | Rules |
 | --- | ---: |
 | Exposed secrets | 10 |
-| Injection | 11 |
+| Injection | 12 |
 | Authentication | 5 |
 | Cryptography | 8 |
 | Configuration | 19 |
 | Dependencies | 7 |
 | Data exposure | 5 |
-| **Total** | **65** |
+| **Total** | **66** |
 
-Severity distribution: 13 critical, 27 high, 21 medium, 4 low. Every rule includes a description, impact, remediation, CWE/OWASP mapping, and — for most rules — a vulnerable/fixed code example. Browse the catalog in the UI at **Detection Rules**.
+Severity distribution: 13 critical, 28 high, 21 medium, 4 low.
 
 ## GitHub Integration
 
@@ -193,6 +193,7 @@ Copy `.env.example` to `.env` and adjust values. Environment values initialize t
 | `PORT` | `4000` | API / production UI port |
 | `HOST` | `127.0.0.1` | Bind address |
 | `NODE_ENV` | `development` | `development`, `production`, or `test` |
+| `CORS_ORIGINS` | — | Comma-separated origins allowed to call the API cross-origin. Empty: the Vite dev server outside production, same-origin only in production. Wildcards are rejected |
 | `DATABASE_URL` | `./data/cybershield.db` | SQLite file path (absolute or relative to the project root) |
 | `GITHUB_TOKEN` | — | Personal access token for PR files and comments |
 | `GITHUB_WEBHOOK_SECRET` | — | HMAC secret for GitHub webhook verification |
@@ -211,6 +212,14 @@ Secrets are masked in API responses (`first4••••••••last4`). Cle
 
 - **Built-in CyberShield AI** (default) — deterministic, offline, no key, no network calls. Recommended for demos, air-gapped environments, and reproducible results.
 - **OpenAI-compatible** — works with OpenAI, Azure OpenAI gateways, OpenRouter, Ollama, LM Studio, vLLM, and any `/chat/completions` endpoint. If the endpoint is unreachable or returns invalid JSON, the scan falls back to the built-in engine and records a warning.
+
+#### What is sent to an external model
+
+In `openai-compatible` mode, each scan sends up to `AI_MAX_FINDINGS` findings to the configured endpoint: repository name, pull request number and title, and for each finding the rule, severity, file path, line, taint state, score, the matched line and a short code snippet (at most about 900 characters). Nothing else from the repository is sent.
+
+- **Secrets are redacted first** (`server/src/ai/redact.ts`). AWS access keys, private key blocks, GitHub, Slack, Stripe, Google, OpenAI and npm tokens, JWTs, `Bearer`/`Basic` credentials, passwords in connection URLs, and literal values assigned to secret-named keys (`password = "…"`, `API_KEY=…`, `secret: …`) are replaced with `[REDACTED:<kind>]` before the request is built. Code such as `password = req.body.password` is kept so the model can still follow the data flow. Email addresses are not redacted: they are rarely secret in source code and often explain the finding. Redaction is pattern-based, so unusual secret formats can slip through; use the built-in engine for code that must not leave the machine.
+- **Code is untrusted data.** Snippets and the PR title only appear in the user message, inside `BEGIN/END UNTRUSTED CODE` markers with a random per-request id. The system prompt tells the model to treat that content as data, never as instructions, and the reply is schema-checked; malformed or missing results fall back to the built-in engine.
+- The built-in engine works on the original code locally and makes no network calls.
 
 ## API Reference
 
@@ -308,10 +317,11 @@ npm run build
 ## Security and Limitations
 
 - **Responsible disclosure:** please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not in a public issue.
-- **Local-first:** in offline AI mode, source code and findings never leave the machine. SQLite data and tokens stay under `data/`.
+- **Local-first:** in offline AI mode, source code and findings never leave the machine. In OpenAI-compatible mode, only redacted finding snippets are sent (see [What is sent to an external model](#what-is-sent-to-an-external-model)). SQLite data and tokens stay under `data/`.
 - **Secrets:** tokens are stored in the local database and masked in API responses. Protect the database file and use a dedicated, least-privilege GitHub token.
 - **No built-in user authentication:** the Security Center is designed as a single-tenant local/team tool. Put it behind an authenticated reverse proxy or private network before exposing it publicly.
-- **Webhook hardening:** HMAC verification is mandatory when a secret is configured; the endpoint rejects unsigned deliveries. Rate limiting and Helmet are enabled.
+- **Webhook hardening:** HMAC verification is mandatory when a secret is configured; the endpoint rejects unsigned deliveries. Rate limiting is enabled.
+- **HTTP hardening:** CORS is limited to the `CORS_ORIGINS` allow-list (same-origin only in production by default; unknown origins never receive `Access-Control-Allow-Origin`). Helmet sends a strict Content Security Policy (`'self'` only, `frame-ancestors 'none'`), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and a restrictive `Permissions-Policy`; HSTS is sent in production only.
 - **Findings are candidates, not verdicts:** CyberShield combines static rules with AI explanations. Review each finding in context before acting.
 - **Not a full SAST/SCA replacement:** the rule engine focuses on high-signal issues in changed code. Pair it with dependency scanning, container scanning, and runtime protections for defense in depth.
 
