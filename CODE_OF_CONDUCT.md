@@ -16,6 +16,8 @@ Examples of behavior that contributes to a positive environment for our communit
 - Accepting responsibility and apologizing to those affected by our mistakes, and learning from the experience
 - Focusing on what is best not just for us as individuals, but for the overall community
 
+In reviews and disagreements, address the contribution rather than the person, explain concerns and suggestions clearly, and allow room for questions. Be patient with beginners and avoid assuming prior knowledge.
+
 Examples of unacceptable behavior include:
 
 - The use of sexualized language or imagery, and sexual attention or advances of any kind
@@ -23,6 +25,7 @@ Examples of unacceptable behavior include:
 - Public or private harassment
 - Publishing others' private information, such as a physical or email address, without their explicit permission
 - Other conduct which could reasonably be considered inappropriate in a professional setting
+- Retaliation against anyone who reports a concern in good faith or participates in an investigation
 
 ## Enforcement Responsibilities
 
@@ -38,13 +41,19 @@ This Code of Conduct applies to the CyberShield repository, issues, pull request
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer, Divyashree R, privately via GitHub at <https://github.com/DivyashreeR008>. Please include as much detail as possible, including links, screenshots, and the context of the incident.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the project maintainer, Divyashree R, via GitHub at <https://github.com/DivyashreeR008>. Request a private way to share the report; do not post sensitive complaint details in public issues, pull requests, or discussions. Include relevant links, dates, context, and supporting evidence such as screenshots when available, sharing only the personal information needed to explain the concern.
+
+For security vulnerabilities in CyberShield, follow the separate private reporting process in [SECURITY.md](SECURITY.md).
 
 All complaints will be reviewed and investigated promptly and fairly. The maintainer is obligated to respect the privacy and security of the reporter of any incident.
+
+Sensitive information should be shared only as needed to assess and address a report; absolute confidentiality cannot be guaranteed. The project has not designated an alternative contact for reports involving the maintainer, so that conflict of interest requires maintainer guidance.
 
 ## Enforcement Guidelines
 
 Community leaders will follow these Community Impact Guidelines in determining the consequences for any action they deem in violation of this Code of Conduct:
+
+The response should be proportionate to the severity, impact, and circumstances of the conduct; the guidelines do not require every step to occur in sequence.
 
 ### 1. Correction
 
