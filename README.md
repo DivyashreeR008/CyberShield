@@ -117,7 +117,7 @@ Open **http://127.0.0.1:4000**. Express serves the built Security Center SPA and
 ### Tests and checks
 
 ```bash
-npm test           # 21 tests: diff parser, scan engine, API + pipeline integration
+npm test           # 27 tests: diff parser, scan engine, API + pipeline integration
 npm run typecheck  # server + client
 npm run build      # server tsc + client production build
 ```
@@ -161,12 +161,12 @@ The fixture catalog lives in `server/src/seed/fixtures.ts`; the seeder is `serve
 | Injection | 12 |
 | Authentication | 5 |
 | Cryptography | 8 |
-| Configuration | 18 |
+| Configuration | 19 |
 | Dependencies | 7 |
 | Data exposure | 5 |
-| **Total** | **65** |
+| **Total** | **66** |
 
-Severity distribution: 13 critical, 28 high, 20 medium, 4 low. Every rule includes a description, impact, remediation, CWE/OWASP mapping, and — for most rules — a vulnerable/fixed code example. Browse the catalog in the UI at **Detection Rules**.
+Severity distribution: 13 critical, 28 high, 21 medium, 4 low.
 
 ## GitHub Integration
 

@@ -144,6 +144,7 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(res.status, 200);
     assert.equal(body.categories.length, 7);
     assert.equal(body.items.length, ALL_RULES.length);
+    assert.ok(body.items.some((rule) => rule.id === 'CS5019'));
     assert.ok(body.items.some((rule) => rule.id === 'CS1001' && rule.openFindings > 0));
 
     const nosql = body.items.find((rule) => rule.id === 'CS2012');

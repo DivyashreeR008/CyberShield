@@ -400,4 +400,32 @@ ALLOWED_HOSTS = ['app.example.com']`,
     exploitTemplate:
       'The endpoint at {file}:{line} travels unencrypted. A passive network observer captures the request (including any auth header) and an active one can rewrite the response.',
   },
+
+  {
+    id: 'CS5019',
+    name: 'Remote ADD instruction in Dockerfile',
+    category: 'configuration',
+    severity: 'medium',
+    confidence: 'high',
+    cwe: 'CWE-829 / CWE-494',
+    description:
+      'The Dockerfile uses ADD to download files from remote HTTP or HTTPS URLs.',
+    impact:
+      'Remote downloads through ADD can introduce untrusted files into Docker images and make builds less reproducible.',
+    remediation:
+      'Use COPY for local files. For remote files, use curl or wget to download them and verify their checksum.',
+    scope: 'file',
+    matchPath: [
+      /(?:^|\/)Dockerfile(?:\.[^/]*)?$/i,
+      /\.dockerfile$/i,
+    ],
+    patterns: [
+      /^\s*ADD(?:\s+--[^\s]+)*\s+https?:\/\/\S+/im,
+    ],
+    fixExample: `RUN curl -LO https://example.com/app.tar.gz \
+    && echo "<EXPECTED_SHA256>  app.tar.gz" | sha256sum -c -`,
+    exploitTemplate:
+      'The Dockerfile at {file} downloads a remote file using ADD. If the remote file is compromised or changes unexpectedly, the image may contain untrusted code.',
+  },
+
 ];

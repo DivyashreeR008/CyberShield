@@ -123,6 +123,84 @@ test('scanFiles aggregates files and sorts findings by risk score', () => {
   assert.ok(result.findings[0].score >= result.findings.at(-1)!.score);
 });
 
+test('CS5019 detects remote HTTPS ADD in Dockerfiles', () => {
+  const result = scanFile({
+    path: 'Dockerfile',
+    content: [
+      'FROM alpine',
+      'ADD https://example.com/app.tar.gz /app/',
+    ].join('\n'),
+    changedLines: [2],
+  });
+
+  const finding = result.find((f) => f.rule.id === 'CS5019');
+
+  assert.ok(finding, 'Expected CS5019 to detect remote HTTPS ADD');
+  assert.equal(finding.lineStart, 2);
+});
+
+test('CS5019 detects remote HTTP ADD in Dockerfiles', () => {
+  const result = scanFile({
+    path: 'Dockerfile',
+    content: 'ADD http://example.com/app.tar.gz /app/',
+    changedLines: [1],
+  });
+
+  assert.ok(result.some((f) => f.rule.id === 'CS5019'));
+});
+
+test('CS5019 does not flag local ADD or COPY instructions', () => {
+  const result = scanFile({
+    path: 'Dockerfile',
+    content: [
+      'FROM alpine',
+      'ADD ./app.tar.gz /app/',
+      'COPY package.json /app/',
+    ].join('\n'),
+    changedLines: [2, 3],
+  });
+
+  assert.ok(!result.some((f) => f.rule.id === 'CS5019'));
+});
+
+test('CS5019 does not flag remote ADD in non-Dockerfiles', () => {
+  const result = scanFile({
+    path: 'notes.txt',
+    content: 'ADD https://example.com/app.tar.gz /app/',
+    changedLines: [1],
+  });
+
+  assert.ok(!result.some((f) => f.rule.id === 'CS5019'));
+});
+
+test('CS5019 detects remote ADD with Docker flags', () => {
+  const result = scanFile({
+    path: 'Dockerfile',
+    content: 'ADD --chown=root:root https://example.com/app.tar.gz /app/',
+    changedLines: [1],
+  });
+
+  assert.ok(
+    result.some((f) => f.rule.id === 'CS5019'),
+    'Expected CS5019 to detect remote ADD with flags',
+  );
+});
+
+test('CS5019 supports Dockerfile naming variations', () => {
+  const paths = ['Dockerfile.dev', 'build.dockerfile'];
+
+  for (const path of paths) {
+    const result = scanFile({
+      path,
+      content: 'ADD https://example.com/app.tar.gz /app/',
+      changedLines: [1],
+    });
+
+    assert.ok(
+      result.some((f) => f.rule.id === 'CS5019'),
+      `Expected CS5019 to detect remote ADD in ${path}`,
+    );
+  }
 function nosqlFindings(lines: string[], changedLines?: number[]) {
   const findings = scanFile({
     path: 'src/routes/users.ts',
