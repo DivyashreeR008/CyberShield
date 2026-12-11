@@ -41,6 +41,8 @@ CyberShield is a complete full-stack application:
 
 ## Architecture
 
+For component details, data flow, and failure modes, see [Architecture](docs/ARCHITECTURE.md).
+
 ```text
 GitHub pull request
         │  webhook (HMAC-verified) or manual scan / PAT
