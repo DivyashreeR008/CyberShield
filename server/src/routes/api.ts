@@ -7,6 +7,7 @@ import { logger } from '../logger';
 import { GitHubClient, GitHubError } from '../github/client';
 import { runScan, buildCommentBody } from '../pipeline';
 import { ALL_RULES, CATEGORY_LABELS } from '../rules';
+import { csvFilename, findingsToCsv } from '../utils/csv';
 import {
   RULE_CATEGORIES,
   SEVERITIES,
@@ -41,6 +42,55 @@ function parseList<T extends string>(value: unknown, allowed: readonly T[]): T[]
     .map((s) => s.trim())
     .filter((s): s is T => (allowed as readonly string[]).includes(s));
   return parts.length ? parts : undefined;
+}
+
+/** Hard cap on CSV exports so a single request cannot exhaust memory. */
+const FINDINGS_EXPORT_MAX_ROWS = 10_000;
+
+interface ParsedFindingsFilter {
+  severity?: Severity[];
+  category?: RuleCategory[];
+  status?: FindingStatus[];
+  repo?: string;
+  ruleId?: string;
+  q?: string;
+  minScore?: number;
+  sort: 'score' | 'firstSeen' | 'lastSeen';
+}
+
+/** Parse the shared findings filters used by both the list and CSV endpoints. */
+function parseFindingsFilter(req: Request): ParsedFindingsFilter {
+  const sortRaw = String(req.query.sort ?? 'score');
+  const minScoreRaw = typeof req.query.minScore === 'string' ? Number(req.query.minScore) : undefined;
+  return {
+    severity: parseList<Severity>(req.query.severity, SEVERITIES),
+    category: parseList<RuleCategory>(req.query.category, RULE_CATEGORIES),
+    status: parseList<FindingStatus>(req.query.status, [
+      'open',
+      'acknowledged',
+      'resolved',
+      'false_positive',
+    ]),
+    repo: typeof req.query.repo === 'string' ? req.query.repo : undefined,
+    ruleId: typeof req.query.rule === 'string' ? req.query.rule : undefined,
+    q: typeof req.query.q === 'string' ? req.query.q : undefined,
+    minScore:
+      minScoreRaw !== undefined && Number.isFinite(minScoreRaw) ? minScoreRaw : undefined,
+    sort: sortRaw === 'firstSeen' ? 'firstSeen' : sortRaw === 'lastSeen' ? 'lastSeen' : 'score',
+  };
+}
+
+function sendFindingsCsv(req: Request, res: Response): void {
+  const { items, truncated } = db.listFindingsForExport(
+    parseFindingsFilter(req),
+    FINDINGS_EXPORT_MAX_ROWS,
+  );
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${csvFilename()}"`);
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Export-Row-Limit', String(FINDINGS_EXPORT_MAX_ROWS));
+  res.setHeader('X-Export-Truncated', truncated ? 'true' : 'false');
+  res.status(200).send(findingsToCsv(items));
 }
 
 // ── Health / meta ───────────────────────────────────────────────────────────
@@ -297,28 +347,32 @@ apiRouter.get(
 apiRouter.get(
   '/findings',
   h((req, res) => {
-    const severity = parseList<Severity>(req.query.severity, SEVERITIES);
-    const category = parseList<RuleCategory>(req.query.category, RULE_CATEGORIES);
-    const status = parseList<FindingStatus>(req.query.status, [
-      'open',
-      'acknowledged',
-      'resolved',
-      'false_positive',
-    ]);
-    const sortRaw = String(req.query.sort ?? 'score');
     const result = db.listFindings({
-      severity,
-      category,
-      status,
-      repo: typeof req.query.repo === 'string' ? req.query.repo : undefined,
-      ruleId: typeof req.query.rule === 'string' ? req.query.rule : undefined,
-      q: typeof req.query.q === 'string' ? req.query.q : undefined,
-      minScore: req.query.minScore ? Number(req.query.minScore) : undefined,
+      ...parseFindingsFilter(req),
       page: Number(req.query.page) || 1,
       limit: Number(req.query.limit) || 25,
-      sort: sortRaw === 'firstSeen' ? 'firstSeen' : sortRaw === 'lastSeen' ? 'lastSeen' : 'score',
     });
     res.json(result);
+  }),
+);
+
+// Register export routes before `/findings/:id`, otherwise Express treats
+// `export.csv` as a finding ID.
+apiRouter.get(
+  '/findings/export.csv',
+  h((req, res) => {
+    sendFindingsCsv(req, res);
+  }),
+);
+
+apiRouter.get(
+  '/findings/export',
+  h((req, res) => {
+    if (String(req.query.format ?? 'csv').toLowerCase() !== 'csv') {
+      res.status(400).json({ error: 'Unsupported export format — use format=csv.' });
+      return;
+    }
+    sendFindingsCsv(req, res);
   }),
 );
 

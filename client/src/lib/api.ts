@@ -108,6 +108,8 @@ export const api = {
   scan: (id: string) => request<{ scan: Scan; findings: Finding[] }>(`/scans/${id}`),
 
   findings: (params: Record<string, QueryValue> = {}) => request<Paged<Finding>>(`/findings${qs(params)}`),
+  findingsExportUrl: (params: Record<string, QueryValue> = {}) =>
+    `/api/findings/export.csv${qs(params)}`,
   finding: (id: string) => request<{ finding: Finding; rule: RuleInfo | null }>(`/findings/${id}`),
   updateFindingStatus: (id: string, status: FindingStatus) =>
     request<{ finding: Finding }>(`/findings/${id}`, {
