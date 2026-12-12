@@ -41,6 +41,13 @@ function jsonBody(value: unknown): RequestInit {
   };
 }
 
+function csvLines(text: string): string[] {
+  return text.trimEnd().split('\r\n');
+}
+
+const FINDINGS_CSV_HEADER =
+  'id,severity,score,status,ruleId,ruleName,category,repo,prNumber,file,lineStart,lineEnd,occurrences,firstSeenAt,lastSeenAt,message';
+
 before(async () => {
   process.env.NODE_ENV = 'test';
   process.env.DATABASE_URL = path.join(tmpDir, 'cybershield-test.db');
@@ -313,6 +320,120 @@ test('CyberShield API and scan pipeline', async (t) => {
     const { res, body } = await api<{ error: string }>('/api/does-not-exist');
     assert.equal(res.status, 404);
     assert.match(body.error, /Unknown endpoint/);
+  });
+
+  await t.test('findings CSV export returns spreadsheet-safe headers and ignores pagination', async () => {
+    const res = await fetch(
+      `${base}/api/findings/export.csv?severity=critical&status=open&page=2&limit=1`,
+    );
+    const text = await res.text();
+    const lines = csvLines(text);
+
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'text/csv; charset=utf-8');
+    assert.match(
+      res.headers.get('content-disposition') ?? '',
+      /^attachment; filename="cybershield-findings-\d{4}-\d{2}-\d{2}\.csv"$/,
+    );
+    assert.equal(res.headers.get('cache-control'), 'no-store');
+    assert.equal(res.headers.get('x-export-row-limit'), '10000');
+    assert.equal(res.headers.get('x-export-truncated'), 'false');
+    assert.equal(lines[0], FINDINGS_CSV_HEADER);
+    assert.equal(lines.length - 1, 6);
+    assert.ok(
+      lines.slice(1).every((line) => line.split(',')[1] === 'critical'),
+      'every exported finding should be critical',
+    );
+
+    const listed = await api<{ total: number }>(
+      '/api/findings?severity=critical&status=open&limit=100',
+    );
+    assert.equal(lines.length - 1, listed.body.total);
+  });
+
+  await t.test('findings CSV export applies the same filters as the list endpoint', async () => {
+    const filters = [
+      'rule=CS1001',
+      'category=secrets',
+      'repo=acme/data-platform',
+      'q=secret',
+      'minScore=80',
+      'status=open&severity=critical,high',
+    ];
+
+    for (const filter of filters) {
+      const res = await fetch(`${base}/api/findings/export.csv?${filter}`);
+      assert.equal(res.status, 200, filter);
+      const exported = csvLines(await res.text()).length - 1;
+
+      const listed = await api<{ total: number }>(`/api/findings?${filter}&limit=1`);
+      assert.equal(exported, listed.body.total, filter);
+    }
+  });
+
+  await t.test('findings CSV export returns a valid header row for empty results', async () => {
+    const res = await fetch(`${base}/api/findings/export.csv?repo=does/not-exist`);
+    const text = await res.text();
+
+    assert.equal(res.status, 200);
+    assert.equal(text, `${FINDINGS_CSV_HEADER}\r\n`);
+  });
+
+  await t.test('findings CSV export neutralises formula-like cells', async () => {
+    const seed = db.findingsForPullRequest(prId)[0];
+    assert.ok(seed, 'expected a seeded finding');
+    const now = new Date().toISOString();
+
+    db.run(
+      `INSERT INTO findings
+       (id, scan_id, pull_request_id, repo_id, rule_id, rule_name, category, severity,
+        score, title, message, file, line_start, line_end, status, fingerprint,
+        first_seen_at, last_seen_at, occurrences)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      'csv-formula-test',
+      seed.scanId,
+      prId,
+      seed.repoId,
+      'CS9999',
+      'CSV formula test',
+      'injection',
+      'low',
+      1,
+      'CSV formula test',
+      '=HYPERLINK("http://evil.example","click")',
+      '+cmd.exe',
+      1,
+      1,
+      'open',
+      'csv-formula-test-fingerprint',
+      now,
+      now,
+      1,
+    );
+
+    try {
+      const res = await fetch(`${base}/api/findings/export.csv?rule=CS9999`);
+      const text = await res.text();
+
+      assert.equal(res.status, 200);
+      assert.equal(csvLines(text).length - 1, 1);
+      assert.match(text, /'=HYPERLINK/);
+      assert.match(text, /'\+cmd\.exe/);
+      assert.doesNotMatch(text, /(^|,)=HYPERLINK/);
+      assert.doesNotMatch(text, /(^|,)\+cmd\.exe/);
+    } finally {
+      db.run('DELETE FROM findings WHERE id = ?', 'csv-formula-test');
+    }
+  });
+
+  await t.test('findings CSV export supports the format=csv alias', async () => {
+    const ok = await fetch(`${base}/api/findings/export?format=csv&severity=critical`);
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers.get('content-type'), 'text/csv; charset=utf-8');
+    assert.equal(csvLines(await ok.text())[0], FINDINGS_CSV_HEADER);
+
+    const invalid = await fetch(`${base}/api/findings/export?format=json`);
+    assert.equal(invalid.status, 400);
   });
 });
 

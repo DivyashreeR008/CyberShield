@@ -49,6 +49,17 @@ export function gradeFor(score: number): 'A' | 'B' | 'C' | 'D' | 'F' {
 
 type Row = Record<string, unknown>;
 
+interface FindingsFilter {
+  severity?: Severity[];
+  category?: RuleCategory[];
+  status?: FindingStatus[];
+  repo?: string;
+  ruleId?: string;
+  q?: string;
+  minScore?: number;
+  sort?: 'score' | 'firstSeen' | 'lastSeen';
+}
+
 const DEFAULT_SETTINGS: AppSettings = {
   githubToken: config.githubToken,
   githubWebhookSecret: config.githubWebhookSecret,
@@ -784,15 +795,19 @@ class CyberShieldDb {
     return { opened, reopened, total: input.findings.length };
   }
 
-  private mapFinding(row: Row): Finding {
-    const repoFullName = String(
-      this.get<{ full_name: string }>('SELECT full_name FROM repositories WHERE id = ?', String(row.repo_id))
-        ?.full_name ?? '',
-    );
-    const prNumber = Number(
-      this.get<{ number: number }>('SELECT number FROM pull_requests WHERE id = ?', String(row.pull_request_id))
-        ?.number ?? 0,
-    );
+  private mapFinding(row: Row, repoFullNameHint?: string, prNumberHint?: number): Finding {
+    const repoFullName =
+      repoFullNameHint ??
+      String(
+        this.get<{ full_name: string }>('SELECT full_name FROM repositories WHERE id = ?', String(row.repo_id))
+          ?.full_name ?? '',
+      );
+    const prNumber =
+      prNumberHint ??
+      Number(
+        this.get<{ number: number }>('SELECT number FROM pull_requests WHERE id = ?', String(row.pull_request_id))
+          ?.number ?? 0,
+      );
     let snippet: Finding['snippet'] = [];
     try {
       snippet = JSON.parse(String(row.snippet_json ?? '[]')) as Finding['snippet'];
@@ -883,18 +898,7 @@ class CyberShieldDb {
     return this.all<Row>('SELECT * FROM scans ORDER BY started_at DESC LIMIT ?', limit).map((r) => this.mapScan(r));
   }
 
-  listFindings(filter: {
-    severity?: Severity[];
-    category?: RuleCategory[];
-    status?: FindingStatus[];
-    repo?: string;
-    ruleId?: string;
-    q?: string;
-    minScore?: number;
-    page?: number;
-    limit?: number;
-    sort?: 'score' | 'firstSeen' | 'lastSeen';
-  }): { items: Finding[]; total: number; page: number; limit: number } {
+  private findingsFilterClause(filter: FindingsFilter): { join: string; whereSql: string; params: unknown[] } {
     const where: string[] = [];
     const params: unknown[] = [];
     if (filter.severity?.length) {
@@ -926,15 +930,27 @@ class CyberShieldDb {
       const like = `%${filter.q}%`;
       params.push(like, like, like, like);
     }
-    const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
-    const join = 'FROM findings f JOIN repositories r ON r.id = f.repo_id JOIN pull_requests p ON p.id = f.pull_request_id';
+    return {
+      join: 'FROM findings f JOIN repositories r ON r.id = f.repo_id JOIN pull_requests p ON p.id = f.pull_request_id',
+      whereSql: where.length ? `WHERE ${where.join(' AND ')}` : '',
+      params,
+    };
+  }
+
+  private findingsOrderBy(sort: FindingsFilter['sort']): string {
+    return sort === 'firstSeen'
+      ? 'f.first_seen_at DESC'
+      : sort === 'lastSeen'
+        ? 'f.last_seen_at DESC'
+        : 'f.score DESC, f.first_seen_at DESC';
+  }
+
+  listFindings(
+    filter: FindingsFilter & { page?: number; limit?: number },
+  ): { items: Finding[]; total: number; page: number; limit: number } {
+    const { join, whereSql, params } = this.findingsFilterClause(filter);
     const total = Number(this.get<{ n: number }>(`SELECT COUNT(*) AS n ${join} ${whereSql}`, ...params)?.n ?? 0);
-    const orderBy =
-      filter.sort === 'firstSeen'
-        ? 'f.first_seen_at DESC'
-        : filter.sort === 'lastSeen'
-          ? 'f.last_seen_at DESC'
-          : 'f.score DESC, f.first_seen_at DESC';
+    const orderBy = this.findingsOrderBy(filter.sort);
     const limit = Math.min(200, Math.max(1, filter.limit ?? 25));
     const page = Math.max(1, filter.page ?? 1);
     const rows = this.all<Row>(
@@ -944,6 +960,31 @@ class CyberShieldDb {
       (page - 1) * limit,
     );
     return { items: rows.map((r) => this.mapFinding(r)), total, page, limit };
+  }
+
+  /** Export every matching finding up to a hard cap, without pagination. */
+  listFindingsForExport(
+    filter: FindingsFilter,
+    maxRows = 10_000,
+  ): { items: Finding[]; truncated: boolean } {
+    const { join, whereSql, params } = this.findingsFilterClause(filter);
+    const orderBy = this.findingsOrderBy(filter.sort);
+    const cap = Math.min(10_000, Math.max(1, Math.floor(maxRows)));
+    const rows = this.all<Row>(
+      `SELECT f.*, r.full_name AS export_repo_full_name, p.number AS export_pr_number
+       ${join} ${whereSql} ORDER BY ${orderBy} LIMIT ?`,
+      ...params,
+      cap + 1,
+    );
+    const truncated = rows.length > cap;
+    const items = rows.slice(0, cap).map((row) =>
+      this.mapFinding(
+        row,
+        String(row.export_repo_full_name ?? ''),
+        Number(row.export_pr_number ?? 0),
+      ),
+    );
+    return { items, truncated };
   }
 
   updateFindingStatus(id: string, status: FindingStatus): Finding | undefined {

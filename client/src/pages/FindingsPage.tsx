@@ -1,7 +1,7 @@
 /** Global vulnerability explorer with URL-persisted filters. */
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
+import { Download, RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApi, useDebouncedValue } from '../lib/hooks';
 import { CATEGORY_LABEL, SEVERITY_META, SEVERITY_ORDER } from '../lib/format';
@@ -101,6 +101,14 @@ export function FindingsPage() {
   };
 
   const hasFilters = Boolean(q || severities.length || status || category || repo || rule);
+
+  // Export the full filtered result set — never the current page.
+  const exportParams: Record<string, string> = {};
+  for (const key of ['q', 'severity', 'status', 'category', 'repo', 'rule', 'minScore', 'sort']) {
+    const value = params.get(key);
+    if (value) exportParams[key] = value;
+  }
+
   const total = findings.data?.total ?? 0;
   const limit = findings.data?.limit ?? PAGE_SIZE;
   const selected = findings.data?.items.find((f) => f.id === selectedId) ?? null;
@@ -112,10 +120,21 @@ export function FindingsPage() {
         title="Findings"
         description="Every secret, injection flaw, and insecure pattern detected across your pull requests — with AI explanations, remediation, and triage state."
         actions={
-          <button className="btn btn-sm" onClick={findings.refetch} disabled={findings.loading}>
-            {findings.loading ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
-            Refresh
-          </button>
+          <div className="flex items-center gap-2">
+            <a
+              className="btn btn-sm"
+              href={api.findingsExportUrl(exportParams)}
+              download
+              title="Export up to 10,000 findings matching the current filters"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Export CSV
+            </a>
+            <button className="btn btn-sm" onClick={findings.refetch} disabled={findings.loading}>
+              {findings.loading ? <Spinner className="h-3.5 w-3.5" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Refresh
+            </button>
+          </div>
         }
       />
 
