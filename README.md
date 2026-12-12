@@ -80,6 +80,8 @@ GitHub pull request
 
 ## Quick Start
 
+For common setup and integration problems, see [Troubleshooting](docs/TROUBLESHOOTING.md).
+
 ### Prerequisites
 
 - **Node.js 22.5 or newer** — required for the built-in `node:sqlite` module. Node 24+ recommended.
