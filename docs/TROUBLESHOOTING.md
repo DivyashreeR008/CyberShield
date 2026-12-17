@@ -16,7 +16,16 @@ Run commands from the repository root. Never include tokens, webhook secrets, pr
 
 ## SQLite errors
 
-**Symptom:** database is locked, cannot be opened, or WAL files remain. **Cause:** another process may hold a lock, or the configured database path or permissions may be wrong. **Fix:** Stop CyberShield processes cleanly, check `DATABASE_URL` and directory permissions, and retry. SQLite uses WAL; do not delete `-wal` or `-shm` files as a routine fix, as they may contain uncheckpointed data. Preserve a consistent backup before recovery; investigate persistent locking rather than forcing a reset.
+**Symptom:** database is locked, cannot be opened, or WAL files remain. **Cause:** another process may hold a lock, or the configured database path or permissions may be wrong. **Fix:** Stop CyberShield processes cleanly, check `DATABASE_URL` and directory permissions, and retry. SQLite uses WAL; do not delete `-wal` or `-shm` files as a routine fix, as they may contain uncheckpointed data. Preserve a consistent backup with `npm run db:backup` before recovery; investigate persistent locking rather than forcing a reset.
+
+## Backup and restore
+
+**Symptom:** `npm run db:restore -- <file>` refuses to run because WAL/SHM files exist, the file is locked, or validation fails. **Cause:** the CyberShield server is still running, stale `-wal`/`-shm` files remain from an unclean shutdown, or the incoming file is corrupt or not a CyberShield SQLite database. **Fix:**
+
+1. **Always stop the CyberShield server first** before restoring (`npm run dev` or `npm start`).
+2. Run `npm run db:restore -- data/backups/<backup-file>.db`. Restore automatically creates a pre-restore safety backup in `data/backups/` before replacing the active database.
+3. Only if you have confirmed no CyberShield process is running and stale `-wal`/`-shm` sidecar files remain from a crash, pass `-- --force` (`npm run db:restore -- <file> --force`).
+4. If validation rejects the file (`SQLite 3 header`, `PRAGMA integrity_check`, or missing CyberShield tables), do not bypass it—pick an earlier verified backup from `data/backups/`. Never share backup files publicly because they may contain stored tokens and secrets.
 
 ## Vite proxy errors
 
