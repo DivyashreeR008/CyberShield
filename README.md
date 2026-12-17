@@ -121,12 +121,32 @@ Open **http://127.0.0.1:4000**. Express serves the built Security Center SPA and
 ### Tests and checks
 
 ```bash
-npm test    # 27 tests: CSV helpers, diff parser, scan engine, API + pipeline integration
+npm test    # CSV helpers, diff parser, scan engine, DB backup/restore, API + pipeline integration
 npm run typecheck  # server + client
 npm run build      # server tsc + client production build
 ```
 
 Tests use an isolated temporary SQLite database and never touch `data/cybershield.db`.
+
+### Database backup and restore
+
+CyberShield stores scans, findings, settings, and configured tokens in a single SQLite database (`data/cybershield.db` by default, or `DATABASE_URL`).
+
+Create a WAL-safe, verified backup (safe while the app is idle):
+
+```bash
+npm run db:backup
+```
+
+Backups are written to `data/backups/cybershield-YYYYMMDD-HHmmss.db`. Use `-- --out <file>` for a custom path and `-- --force` to allow overwriting an existing backup file.
+
+To restore from a backup, **stop the CyberShield server first** (`Ctrl+C` in `npm run dev` / `npm start`) so no process holds an open SQLite handle or WAL lock, then run:
+
+```bash
+npm run db:restore -- data/backups/cybershield-YYYYMMDD-HHmmss.db
+```
+
+The restore command validates the backup file (SQLite header, `PRAGMA integrity_check`, and required CyberShield tables), creates a pre-restore backup of the current database in `data/backups/`, and atomically replaces the database file. Backups contain your stored settings and tokens—keep them private and never commit or share them.
 
 ## Demo Environment
 
@@ -293,7 +313,11 @@ CyberShield/
 │  ├─ src/utils/              Diff parser, hashing, helpers
 │  ├─ test/                   node:test suites
 │  └─ src/db.ts               Schema, queries, analytics, risk scoring
-├─ scripts/dev.mjs            One-command dev runner
+├─ scripts/
+│  ├─ dev.mjs                 One-command dev runner
+│  ├─ db-backup.mjs           WAL-safe SQLite backup CLI
+│  ├─ db-restore.mjs          Validated atomic SQLite restore CLI
+│  └─ db-utils.mjs            Shared SQLite backup/validation helpers
 ├─ docs/dashboard.png         Security Center screenshot
 ├─ data/                      SQLite database (gitignored)
 ├─ .env.example               Environment template
