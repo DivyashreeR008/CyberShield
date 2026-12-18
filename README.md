@@ -186,6 +186,8 @@ Severity distribution: 13 critical, 28 high, 21 medium, 4 low.
 
 For local development, expose the server with a tunnel such as ngrok or smee.io and use the public URL as the webhook payload URL. The webhook requires a configured secret and does not accept unsigned payloads.
 
+Deliveries are de-duplicated by their `X-GitHub-Delivery` id, so a redelivered event returns `202` with `duplicate: true` and does not start a second scan. Delivery ids are kept for 7 days. To accept events only from your own repositories, set **Allowed repositories** in Settings (or `GITHUB_ALLOWED_REPOS`); other repositories receive `403`. Rejected and duplicate deliveries appear in the activity feed with the delivery id, event and repository only, never the payload.
+
 You can also scan any stored pull request on demand with **Rescan** in the PR analysis page, or `POST /api/pulls/:id/scan`.
 
 ## Configuration
@@ -202,6 +204,7 @@ Copy `.env.example` to `.env` and adjust values. Environment values initialize t
 | `GITHUB_TOKEN` | — | Personal access token for PR files and comments |
 | `GITHUB_WEBHOOK_SECRET` | — | HMAC secret for GitHub webhook verification |
 | `GITHUB_AUTO_SCAN` | `true` | Scan PR webhook events automatically |
+| `GITHUB_ALLOWED_REPOS` | — | Comma-separated `owner/repo` list allowed to send webhooks; empty accepts any repository. Also editable in Settings |
 | `AI_MODE` | `offline` | `offline` (built-in engine) or `openai-compatible` |
 | `AI_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL |
 | `AI_API_KEY` | — | API key for the external model |

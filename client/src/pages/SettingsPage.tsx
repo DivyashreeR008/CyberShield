@@ -111,6 +111,7 @@ export function SettingsPage() {
   const { toast } = useToast();
 
   const [form, setForm] = useState<SettingsInfo | null>(null);
+  const [allowedReposText, setAllowedReposText] = useState('');
   const [saving, setSaving] = useState<string | null>(null);
   const [testing, setTesting] = useState<string | null>(null);
   const [githubTest, setGithubTest] = useState<TestResult | null>(null);
@@ -120,7 +121,10 @@ export function SettingsPage() {
   const [showAi, setShowAi] = useState(false);
 
   useEffect(() => {
-    if (settings.data) setForm(settings.data);
+    if (settings.data) {
+      setForm(settings.data);
+      setAllowedReposText((settings.data.githubAllowedRepos ?? []).join(', '));
+    }
   }, [settings.data]);
 
   const setField = <K extends keyof SettingsInfo>(key: K, value: SettingsInfo[K]) => {
@@ -218,6 +222,7 @@ export function SettingsPage() {
       ? undefined
       : form.githubWebhookSecret.trim(),
     githubAutoScan: form.githubAutoScan,
+    githubAllowedRepos: allowedReposText,
     postComments: form.postComments,
   };
 
@@ -293,6 +298,22 @@ export function SettingsPage() {
                   </span>
                 </label>
               </div>
+
+              <label className="block">
+                <span className="label">Allowed repositories</span>
+                <input
+                  className="input font-mono text-[12px]"
+                  value={allowedReposText}
+                  onChange={(e) => setAllowedReposText(e.target.value)}
+                  placeholder="owner/repo, owner/another-repo"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+                <span className="mt-1.5 block text-[10px] leading-relaxed text-slate-600">
+                  Comma-separated. When set, webhooks from any other repository are rejected. Leave
+                  empty to accept every repository that has the webhook secret.
+                </span>
+              </label>
 
               <div className="grid gap-1 sm:grid-cols-2">
                 <Toggle

@@ -48,6 +48,7 @@ const testSettings: AppSettings = {
   githubToken: "",
   githubWebhookSecret: "",
   githubAutoScan: false,
+  githubAllowedRepos: [],
   postComments: false,
   aiMode: "openai-compatible",
   aiBaseUrl: "https://example.com/v1",

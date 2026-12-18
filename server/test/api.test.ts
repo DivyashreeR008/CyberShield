@@ -317,6 +317,107 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(ignored.body.ignored, 'issues');
   });
 
+  await t.test('webhook deliveries are de-duplicated and limited to allowed repositories', async () => {
+    const secret = 'integration-webhook-secret';
+    await api('/api/settings', jsonBody({ githubWebhookSecret: secret }));
+    const sign = (payload: string): string =>
+      `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
+    const send = (event: string, delivery: string, payload: string) =>
+      api<{ ok?: boolean; ignored?: string; duplicate?: boolean; error?: string; repository?: string }>(
+        '/api/webhooks/github',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-github-event': event,
+            'x-github-delivery': delivery,
+            'x-hub-signature-256': sign(payload),
+          },
+          body: payload,
+        },
+      );
+    const prPayload = (fullName: string): string =>
+      JSON.stringify({
+        action: 'labeled',
+        number: 7,
+        repository: { full_name: fullName, name: fullName.split('/')[1], owner: { login: fullName.split('/')[0] } },
+        pull_request: { number: 7 },
+      });
+    const deliveries = (id: string) =>
+      db.all<{ status: string }>('SELECT status FROM webhook_deliveries WHERE delivery_id = ?', id).map((r) => r.status);
+    const activityCount = (type: string) =>
+      db.get<{ n: number }>('SELECT COUNT(*) AS n FROM activity WHERE type = ?', type)!.n;
+
+    // the first delivery is processed, a redelivery with the same id is not
+    const first = await send('pull_request', 'dup-1', prPayload('acme/web'));
+    assert.equal(first.res.status, 202);
+    assert.equal(first.body.ignored, 'action:labeled');
+    const receivedBefore = activityCount('webhook.received');
+    const duplicate = await send('pull_request', 'dup-1', prPayload('acme/web'));
+    assert.equal(duplicate.res.status, 202);
+    assert.equal(duplicate.body.duplicate, true);
+    assert.equal(activityCount('webhook.received'), receivedBefore, 'a duplicate must not be processed again');
+    assert.equal(activityCount('webhook.duplicate'), 1);
+    assert.deepEqual(deliveries('dup-1'), ['ignored']);
+    const duplicateActivity = db.get<{ meta_json: string }>(
+      "SELECT meta_json FROM activity WHERE type = 'webhook.duplicate'",
+    )!;
+    assert.deepEqual(JSON.parse(duplicateActivity.meta_json), {
+      delivery: 'dup-1',
+      event: 'pull_request',
+      repository: 'acme/web',
+    });
+
+    // invalid allow-list entries are refused
+    const invalid = await api<{ error: string }>('/api/settings', jsonBody({ githubAllowedRepos: 'acme/web, not a repo' }));
+    assert.equal(invalid.res.status, 400);
+    assert.match(invalid.body.error, /owner\/repo/);
+
+    const saved = await api('/api/settings', jsonBody({ githubAllowedRepos: 'Acme/Web, acme/api' }));
+    assert.equal(saved.res.status, 200);
+    const settings = await api<{ githubAllowedRepos: string[] }>('/api/settings');
+    assert.deepEqual(settings.body.githubAllowedRepos, ['acme/web', 'acme/api']);
+
+    // allowed repositories are processed, names match case-insensitively
+    const allowed = await send('pull_request', 'allow-1', prPayload('ACME/web'));
+    assert.equal(allowed.res.status, 202);
+    assert.equal(allowed.body.ignored, 'action:labeled');
+
+    // other repositories are rejected without being recorded as deliveries
+    const blocked = await send('pull_request', 'block-1', prPayload('evil/repo'));
+    assert.equal(blocked.res.status, 403);
+    assert.equal(blocked.body.repository, 'evil/repo');
+    assert.deepEqual(deliveries('block-1'), []);
+    assert.equal(activityCount('webhook.rejected'), 1);
+
+    // ping still works and unsigned deliveries are still rejected
+    const pingPayload = JSON.stringify({ zen: 'Design for failure.' });
+    const ping = await send('ping', 'ping-1', pingPayload);
+    assert.equal(ping.res.status, 200);
+    const unsigned = await api<{ error: string }>('/api/webhooks/github', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-github-event': 'pull_request', 'x-github-delivery': 'unsigned-1' },
+      body: prPayload('acme/web'),
+    });
+    assert.equal(unsigned.res.status, 401);
+    assert.deepEqual(deliveries('unsigned-1'), []);
+
+    await api('/api/settings', jsonBody({ githubAllowedRepos: [] }));
+    const cleared = await api<{ githubAllowedRepos: string[] }>('/api/settings');
+    assert.deepEqual(cleared.body.githubAllowedRepos, []);
+  });
+
+  await t.test('webhook deliveries older than 7 days are pruned', async () => {
+    const old = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+    db.run(
+      `INSERT INTO webhook_deliveries (delivery_id, event, received_at, status) VALUES ('old-1', 'pull_request', ?, 'queued')`,
+      old,
+    );
+    assert.equal(db.recordWebhookDelivery({ deliveryId: 'new-1', event: 'pull_request', status: 'received' }), true);
+    assert.equal(db.get('SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?', 'old-1'), undefined);
+    assert.equal(db.recordWebhookDelivery({ deliveryId: 'new-1', event: 'pull_request', status: 'received' }), false);
+  });
+
   await t.test('unknown API routes return a JSON 404', async () => {
     const { res, body } = await api<{ error: string }>('/api/does-not-exist');
     assert.equal(res.status, 404);
