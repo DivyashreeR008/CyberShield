@@ -61,6 +61,36 @@ function int(key: string, fallback: number): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+/** `owner/repo`, using the characters GitHub allows in names. */
+const REPO_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+
+/**
+ * Parse a repository allow-list given as a comma or newline separated string
+ * or a string array. Names are lower-cased (GitHub names are case-insensitive)
+ * and de-duplicated; entries that are not `owner/repo` are returned in
+ * `invalid`.
+ */
+export function parseRepoList(input: unknown): { repos: string[]; invalid: string[] } {
+  const items = Array.isArray(input)
+    ? input.filter((v): v is string => typeof v === 'string')
+    : typeof input === 'string'
+      ? input.split(/[\s,]+/)
+      : [];
+  const repos: string[] = [];
+  const invalid: string[] = [];
+  for (const raw of items) {
+    const item = raw.trim();
+    if (!item) continue;
+    if (!REPO_NAME.test(item)) {
+      invalid.push(item);
+      continue;
+    }
+    const repo = item.toLowerCase();
+    if (!repos.includes(repo)) repos.push(repo);
+  }
+  return { repos, invalid };
+}
+
 export interface ServerConfig {
   root: string;
   port: number;
@@ -74,6 +104,7 @@ export interface ServerConfig {
   githubToken: string;
   githubWebhookSecret: string;
   githubAutoScan: boolean;
+  githubAllowedRepos: string[];
   aiMode: 'offline' | 'openai-compatible';
   aiBaseUrl: string;
   aiApiKey: string;
@@ -108,6 +139,7 @@ export const config: ServerConfig = {
   githubToken: str('GITHUB_TOKEN'),
   githubWebhookSecret: str('GITHUB_WEBHOOK_SECRET'),
   githubAutoScan: bool('GITHUB_AUTO_SCAN', true),
+  githubAllowedRepos: parseRepoList(str('GITHUB_ALLOWED_REPOS')).repos,
   aiMode: str('AI_MODE', 'offline') === 'openai-compatible' ? 'openai-compatible' : 'offline',
   aiBaseUrl: str('AI_BASE_URL', 'https://api.openai.com/v1').replace(/\/+$/, ''),
   aiApiKey: str('AI_API_KEY'),

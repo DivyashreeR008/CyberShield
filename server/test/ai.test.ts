@@ -72,6 +72,7 @@ const SETTINGS: AppSettings = {
   githubToken: '',
   githubWebhookSecret: '',
   githubAutoScan: false,
+  githubAllowedRepos: [],
   postComments: false,
   aiMode: 'openai-compatible',
   aiBaseUrl: 'https://llm.invalid/v1',
