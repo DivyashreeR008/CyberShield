@@ -201,6 +201,8 @@ test('CS5019 supports Dockerfile naming variations', () => {
       `Expected CS5019 to detect remote ADD in ${path}`,
     );
   }
+});
+
 function nosqlFindings(lines: string[], changedLines?: number[]) {
   const findings = scanFile({
     path: 'src/routes/users.ts',
