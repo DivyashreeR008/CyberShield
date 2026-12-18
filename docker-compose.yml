@@ -1,0 +1,18 @@
+services:
+  cybershield:
+    build: .
+    ports:
+      - "4000:4000"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      DATABASE_URL: /app/data/cybershield.db
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+    volumes:
+      - cybershield-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  cybershield-data:
