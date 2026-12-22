@@ -344,4 +344,55 @@ mongoose.set('sanitizeFilter', true);`,
     exploitTemplate:
       'The query at {file}:{line} uses `{matched}` straight from the request. Sending a JSON body such as {"email": "admin@example.com", "password": {"$ne": null}} matches any password and bypasses authentication; $regex or $where payloads let the attacker extract or brute-force data.',
   },
+  {
+    id: 'CS2013',
+    name: 'Open redirect via request input',
+    category: 'injection',
+    severity: 'medium',
+    confidence: 'medium',
+    cwe: 'CWE-601',
+    owasp: 'A01:2021 – Broken Access Control',
+    description:
+      'A server-side or browser redirect destination is derived from request parameters or body input without validating it against an allow-list or enforcing a safe relative path.',
+    impact:
+      'Attackers can craft links on a trusted origin that bounce victims to a phishing site, steal OAuth authorization codes or tokens via Referer/redirect flows, or bypass client- and server-side trust assumptions.',
+    remediation:
+      'Validate redirect targets against an explicit allow-list of destinations or hosts, or accept only relative paths that start with a single "/" (rejecting "//", backslashes, and absolute URLs). In Django, use url_has_allowed_host_and_scheme().',
+    references: [
+      'https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html',
+      'https://cwe.mitre.org/data/definitions/601.html',
+    ],
+    scope: 'window',
+    windowRadius: 3,
+    patterns: [
+      // Express / Koa-style res.redirect(...) and response.redirect(...), skipping pure static literals.
+      /\b(?:res|response)\.redirect\s*\(\s*(?:30[12378]\s*,\s*)?(?!(?:'[^']*'|"[^"]*")\s*(?:\)|,\s*\d))(?=\S)/,
+      // Next.js NextResponse.redirect(...)
+      /\bNextResponse\.redirect\s*\(\s*(?!(?:'[^']*'|"[^"]*")\s*(?:\)|,\s*\d))(?=\S)/,
+      // Flask / Django redirect(...)
+      /(?<![.\w$])redirect\s*\(\s*(?!(?:'[^']*'|"[^"]*")\s*(?:\)|,\s*(?:code\s*=)?\d))(?=\S)/,
+      // Browser location assignments and navigation helpers, skipping static string literals.
+      /\b(?:window\.|document\.)?location(?:\.href)?\s*=(?!=)\s*(?!(?:'[^']*'|"[^"]*")\s*(?:;|$|\n))(?=\S)/,
+      /\b(?:window\.|document\.)?location\.(?:assign|replace)\s*\(\s*(?!(?:'[^']*'|"[^"]*")\s*\))(?=\S)/,
+    ],
+    require: [
+      /(?:\b(?:req|request|ctx)\.(?:query|body|params|headers|cookies|GET|POST|args|form|values|nextUrl\.searchParams)\b|\b(?:searchParams|params)\.(?:get|getAll)\s*\(|\bURLSearchParams\b|\blocation\.search\b)/,
+    ],
+    exclude: [
+      /\b(?:allowlist|allow_list|allowed\w*|safe(?:_?urls?|_?paths?|_?redirects?|_?hosts?|_?origins?))\.(?:has|includes)\s*\(\s*([A-Za-z_$][\w$]*)\s*\)[\s\S]{0,120}(?:\bredirect\s*\(\s*(?:30[12378]\s*,\s*)?\1\s*[,)]|\blocation(?:\.href)?\s*=\s*\1\b|\blocation\.(?:assign|replace)\s*\(\s*\1\s*\))/i,
+      /\b([A-Za-z_]\w*)\s+in\s+(?:ALLOWED_\w+|ALLOWLIST|SAFE_\w+)\b[\s\S]{0,120}\bredirect\s*\(\s*\1\s*[,)]/,
+      /\b([A-Za-z_$][\w$]*)\.startsWith\s*\(\s*['"]\/['"]\s*\)\s*(?:&&|\|\|)\s*!?\s*\1\.startsWith\s*\(\s*['"]\/\/['"]\s*\)[\s\S]{0,120}(?:\bredirect\s*\(\s*(?:30[12378]\s*,\s*)?\1\s*[,)]|\blocation(?:\.href)?\s*=\s*\1\b|\blocation\.(?:assign|replace)\s*\(\s*\1\s*\))/i,
+      /\b([A-Za-z_]\w*)\.startswith\s*\(\s*['"]\/['"]\s*\)[\s\S]{0,40}\1\.startswith\s*\(\s*['"]\/\/['"]\s*\)[\s\S]{0,120}\bredirect\s*\(\s*\1\s*[,)]/i,
+      /\burl_has_allowed_host_and_scheme\s*\(\s*([A-Za-z_]\w*)\b[\s\S]{0,120}\bredirect\s*\(\s*\1\s*[,)]/,
+      /\b(?:isSafeRedirect|isValidRedirect|isRelativePath|isLocalUrl|is_safe_url)\s*\(\s*([A-Za-z_$][\w$]*)\s*\)[\s\S]{0,120}(?:\bredirect\s*\(\s*(?:30[12378]\s*,\s*)?\1\s*[,)]|\blocation(?:\.href)?\s*=\s*\1\b|\blocation\.(?:assign|replace)\s*\(\s*\1\s*\))/i,
+    ],
+    fixExample: `// Vulnerable:  res.redirect(req.query.next);
+// Fixed — allow-list or single-slash relative path check:
+const ALLOWED = new Set(['/dashboard', '/settings', '/account']);
+const next = String(req.query.next ?? '/');
+const target = ALLOWED.has(next) ? next : '/';
+return res.redirect(target);`,
+    exploitTemplate:
+      'The redirect at {file}:{line} passes `{matched}` straight from request input. An attacker can send a victim a trusted link containing ?next=https://evil.example/login to redirect them to a credential-harvesting page or capture OAuth redirect parameters.',
+  },
 ];
