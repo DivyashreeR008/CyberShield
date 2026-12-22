@@ -118,6 +118,33 @@ npm start
 
 Open **http://127.0.0.1:4000**. Express serves the built Security Center SPA and the API from one process.
 
+### Docker deployment
+
+Docker Compose builds the production image and stores SQLite data in a named volume mounted at `/app/data`:
+
+```bash
+docker compose build
+docker compose up -d
+docker compose ps
+```
+
+Open **http://localhost:4000**. The UI and API share port 4000; check the API and container health with:
+
+```bash
+curl http://localhost:4000/api/health
+docker compose ps
+```
+
+To load the demo environment on first run, seed the database in the container:
+
+```bash
+docker compose run --rm cybershield npm run seed:prod
+```
+
+The named volume persists the database across container restarts. Restart with `docker compose restart`; use `docker compose down` to stop the service without deleting its data. `docker compose down -v` removes the volume and its database.
+
+Do not put credentials in the Dockerfile or image. Configure integrations in the Security Center's **Settings** page, or pass `GITHUB_TOKEN`, `GITHUB_WEBHOOK_SECRET`, and `AI_API_KEY` through the host environment (or Compose's `.env` interpolation) when starting Compose. `.env` files are excluded from the image build context.
+
 ### Tests and checks
 
 ```bash
