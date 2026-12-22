@@ -234,3 +234,25 @@ A maintainer will review the pull request. Small, focused pull requests are revi
 ## License
 
 By contributing, you agree that your contributions are licensed under the repository's [MIT License](LICENSE).
+
+### Browser smoke tests
+
+From the project root, use Node 24 and run:
+
+```sh
+npm ci
+npx playwright install chromium
+npm run test:e2e
+```
+
+On Linux CI use `npx playwright install --with-deps chromium` instead of the install
+command above. To use an existing Chromium binary, set
+`PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to its absolute path.
+
+The command builds the React client, then starts the real API and client on
+`127.0.0.1:43117`. Leave that port free. The runner refuses to reuse another server.
+It seeds a unique temporary SQLite file, overrides database and integration settings,
+and removes the directory on normal shutdown. No GitHub credentials are required.
+The suite checks API readiness and demo data before exercising the dashboard,
+findings, pull request tabs and 390 × 844 layouts. Failure screenshots are written to
+`test-results/`. Run the full command again after client changes to refresh the build.
