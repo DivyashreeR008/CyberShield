@@ -93,6 +93,7 @@ Then open `http://127.0.0.1:4000`.
 | `npm run dev:server` | Start only the API with watch mode |
 | `npm run dev:client` | Start only the Vite UI |
 | `npm test` | Run the server test suite |
+| `npm run test:client` | Run the client test suite (`npm test --workspace client`) |
 | `npm run typecheck` | Typecheck server and client |
 | `npm run build` | Build server and client for production |
 | `npm start` | Run the production server from the built output |
@@ -165,7 +166,7 @@ Keep commits reviewable. Avoid mixing unrelated refactors into a feature or docu
 - Preserve the responsive desktop and mobile layouts.
 - Include screenshots or a short recording for visual changes.
 - Prefer accessible markup: labels, focus states, keyboard support, and semantic landmarks.
-- The client test runner is being added in issue #10. Until then, include clear manual verification steps for UI changes.
+- Client tests use Vitest, jsdom, and React Testing Library (`npm test --workspace client` or `npm run test:client`). Avoid asserting Tailwind class names.
 
 ### Detection rules
 
