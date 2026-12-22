@@ -234,3 +234,14 @@ A maintainer will review the pull request. Small, focused pull requests are revi
 ## License
 
 By contributing, you agree that your contributions are licensed under the repository's [MIT License](LICENSE).
+
+### Adding a SQLite migration
+
+Append a step in `server/src/migrations.ts` with the next consecutive version, a descriptive
+name and a synchronous `up(db)`. Keep earlier steps unchanged. The runner owns the
+transaction and `PRAGMA user_version`, so do not commit or change the version in a step.
+Test both a fresh database and an upgrade from the previous version in
+`server/test/migrations.test.ts`. Run `npm test` against temporary files only.
+
+Before testing an upgrade manually, set `DATABASE_URL` to an absolute path in a temporary
+directory. Backups contain the same private settings as the original. Keep them private.
