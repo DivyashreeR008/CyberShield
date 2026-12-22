@@ -116,6 +116,19 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status }),
     }),
+  bulkUpdateFindingStatus: (ids: string[], status: FindingStatus) =>
+    request<{
+      status: FindingStatus;
+      requested: number;
+      unique: number;
+      updated: number;
+      skipped: number;
+      updatedIds: string[];
+      skippedIds: string[];
+    }>('/findings/bulk', {
+      method: 'PATCH',
+      body: JSON.stringify({ ids, status }),
+    }),
 
   rules: () => request<{ categories: Array<{ id: string; label: string }>; items: RuleInfo[] }>('/rules'),
 

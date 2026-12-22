@@ -1112,6 +1112,80 @@ class CyberShieldDb {
     return this.getFinding(id);
   }
 
+  /** Atomically update multiple findings in one transaction, skipping unknown IDs. */
+  bulkUpdateFindingStatus(
+    ids: string[],
+    status: FindingStatus,
+  ): {
+    updated: number;
+    skipped: number;
+    updatedIds: string[];
+    skippedIds: string[];
+    updatedFindings: Finding[];
+  } {
+    const ts = nowIso();
+    const updatedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const updatedFindings: Finding[] = [];
+    const labels: Record<FindingStatus, string> = {
+      open: 'reopened',
+      acknowledged: 'acknowledged',
+      resolved: 'resolved',
+      false_positive: 'marked as false positive',
+    };
+    const eventType =
+      status === 'resolved'
+        ? 'finding.resolved'
+        : status === 'false_positive'
+          ? 'finding.false_positive'
+          : status === 'acknowledged'
+            ? 'finding.acknowledged'
+            : 'finding.reopened';
+
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const id of ids) {
+        const existing = this.getFinding(id);
+        if (!existing) {
+          skippedIds.push(id);
+          continue;
+        }
+        this.run(
+          `UPDATE findings SET status = ?, resolved_at = ? WHERE id = ?`,
+          status,
+          status === 'resolved' ? ts : null,
+          id,
+        );
+        const updated = this.getFinding(id);
+        if (!updated) {
+          skippedIds.push(id);
+          continue;
+        }
+        this.addActivity(eventType, {
+          repoFullName: existing.repoFullName,
+          prNumber: existing.prNumber,
+          title: `${existing.ruleId} ${labels[status]}`,
+          message: `${existing.ruleName} · ${existing.file}:${existing.lineStart}`,
+          severity: existing.severity,
+        });
+        updatedIds.push(id);
+        updatedFindings.push(updated);
+      }
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      updated: updatedIds.length,
+      skipped: skippedIds.length,
+      updatedIds,
+      skippedIds,
+      updatedFindings,
+    };
+  }
+
   /** Reopen findings for a PR that are no longer present in a new scan. */
   markMissingFindingsResolved(scanId: string, pullRequestId: string, seenFingerprints: Set<string>): number {
     const rows = this.all<Row>(

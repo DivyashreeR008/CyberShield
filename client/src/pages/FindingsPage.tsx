@@ -1,11 +1,11 @@
 /** Global vulnerability explorer with URL-persisted filters. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download, RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
+import { CheckSquare, Download, RefreshCw, Search, ShieldAlert, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApi, useDebouncedValue } from '../lib/hooks';
 import { CATEGORY_LABEL, SEVERITY_META, SEVERITY_ORDER } from '../lib/format';
-import type { Severity } from '../lib/types';
+import type { FindingStatus, Severity } from '../lib/types';
 import { FindingDetail } from '../components/FindingDetail';
 import { FindingsTable } from '../components/FindingsTable';
 import {
@@ -35,10 +35,24 @@ export function FindingsPage() {
 
   const [searchInput, setSearchInput] = useState(q);
   const debounced = useDebouncedValue(searchInput, 250);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [mobileSelectMode, setMobileSelectMode] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const bulkInFlightRef = useRef(false);
+  const [bulkFeedback, setBulkFeedback] = useState<{
+    kind: 'success' | 'warning' | 'error';
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     setSearchInput(q);
   }, [q]);
+
+  // Clear selection when filters or page change so hidden findings are never updated by accident.
+  useEffect(() => {
+    setSelectedIds(new Set());
+    setMobileSelectMode(false);
+  }, [q, severityParam, status, category, repo, rule, sort, page]);
 
   useEffect(() => {
     const trimmed = debounced.trim();
@@ -111,7 +125,85 @@ export function FindingsPage() {
 
   const total = findings.data?.total ?? 0;
   const limit = findings.data?.limit ?? PAGE_SIZE;
-  const selected = findings.data?.items.find((f) => f.id === selectedId) ?? null;
+  const visibleItems = findings.data?.items ?? [];
+  const selected = visibleItems.find((f) => f.id === selectedId) ?? null;
+  const allVisibleSelected =
+    visibleItems.length > 0 && visibleItems.every((f) => selectedIds.has(f.id));
+
+  const toggleSelect = (id: string) => {
+    if (bulkInFlightRef.current) return;
+    setBulkFeedback(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (bulkInFlightRef.current) return;
+    setBulkFeedback(null);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        for (const item of visibleItems) next.delete(item.id);
+      } else {
+        for (const item of visibleItems) next.add(item.id);
+      }
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    if (bulkInFlightRef.current) return;
+    setSelectedIds(new Set());
+    setMobileSelectMode(false);
+  };
+
+  const applyBulkStatus = async (nextStatus: FindingStatus) => {
+    if (bulkInFlightRef.current || selectedIds.size === 0) return;
+    bulkInFlightRef.current = true;
+    setBulkBusy(true);
+    setBulkFeedback(null);
+    const statusLabels: Record<FindingStatus, string> = {
+      open: 'Open',
+      acknowledged: 'Acknowledged',
+      resolved: 'Resolved',
+      false_positive: 'False positive',
+    };
+    try {
+      const ids = Array.from(selectedIds);
+      const res = await api.bulkUpdateFindingStatus(ids, nextStatus);
+      if (res.skipped > 0 && res.updated > 0) {
+        setBulkFeedback({
+          kind: 'warning',
+          message: `Updated ${res.updated} finding${res.updated === 1 ? '' : 's'}; ${res.skipped} skipped (not found).`,
+        });
+      } else if (res.skipped > 0) {
+        setBulkFeedback({
+          kind: 'warning',
+          message: `No findings updated; ${res.skipped} skipped (not found).`,
+        });
+      } else {
+        setBulkFeedback({
+          kind: 'success',
+          message: `Updated ${res.updated} finding${res.updated === 1 ? '' : 's'} to ${statusLabels[nextStatus]}.`,
+        });
+      }
+      setSelectedIds(new Set());
+      setMobileSelectMode(false);
+      findings.refetch();
+    } catch (err) {
+      setBulkFeedback({
+        kind: 'error',
+        message: err instanceof Error ? err.message : 'Bulk update failed.',
+      });
+    } finally {
+      bulkInFlightRef.current = false;
+      setBulkBusy(false);
+    }
+  };
 
   return (
     <div>
@@ -276,20 +368,92 @@ export function FindingsPage() {
               </>
             ) : null}
           </p>
-          <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-600">
-            {findings.loading && findings.data && (
+          <div className="flex items-center gap-2">
+            {visibleItems.length > 0 && (
               <>
-                <Spinner className="h-3 w-3" /> Updating
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => {
+                    if (mobileSelectMode) {
+                      clearSelection();
+                    } else {
+                      setMobileSelectMode(true);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] font-medium text-slate-300 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+                  aria-pressed={mobileSelectMode}
+                >
+                  <CheckSquare className="h-3 w-3" />
+                  {mobileSelectMode ? 'Cancel' : 'Select'}
+                </button>
+                {mobileSelectMode && (
+                  <button
+                    type="button"
+                    disabled={bulkBusy}
+                    onClick={toggleSelectAllVisible}
+                    className="rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-[10px] font-medium text-slate-300 transition hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-50 md:hidden"
+                  >
+                    {allVisibleSelected ? 'Deselect all' : 'Select all'}
+                  </button>
+                )}
               </>
             )}
-            {!findings.loading && (
-              <>
-                <ShieldAlert className="h-3 w-3" />
-                {sort === 'score' ? 'Sorted by risk' : sort === 'firstSeen' ? 'Newest first' : 'Recently seen'}
-              </>
-            )}
-          </span>
+            <span className="inline-flex items-center gap-1.5 text-[10px] text-slate-600">
+              {findings.loading && findings.data && (
+                <>
+                  <Spinner className="h-3 w-3" /> Updating
+                </>
+              )}
+              {!findings.loading && (
+                <>
+                  <ShieldAlert className="h-3 w-3" />
+                  {sort === 'score' ? 'Sorted by risk' : sort === 'firstSeen' ? 'Newest first' : 'Recently seen'}
+                </>
+              )}
+            </span>
+          </div>
         </div>
+
+        {bulkFeedback && (
+          <div
+            role={bulkFeedback.kind === 'error' ? 'alert' : 'status'}
+            aria-live="polite"
+            className={`flex items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-2 text-xs ${
+              bulkFeedback.kind === 'error'
+                ? 'bg-rose-500/[0.08] text-rose-200'
+                : bulkFeedback.kind === 'warning'
+                  ? 'bg-amber-500/[0.08] text-amber-200'
+                  : 'bg-emerald-500/[0.08] text-emerald-200'
+            }`}
+          >
+            <span>{bulkFeedback.message}</span>
+            <button
+              type="button"
+              onClick={() => setBulkFeedback(null)}
+              aria-label="Dismiss bulk triage message"
+              className="text-current opacity-70 hover:opacity-100"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
+        {findings.error && findings.data && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-rose-500/[0.08] px-4 py-2 text-xs text-rose-200"
+          >
+            <span>Could not refresh findings: {findings.error}</span>
+            <button
+              type="button"
+              onClick={findings.refetch}
+              className="rounded border border-rose-300/30 px-2 py-0.5 text-[11px] font-medium hover:bg-rose-400/10"
+            >
+              Retry
+            </button>
+          </div>
+        )}
 
         {findings.loading && !findings.data ? (
           <div className="p-4">
@@ -302,8 +466,14 @@ export function FindingsPage() {
         ) : findings.data ? (
           <>
             <FindingsTable
-              findings={findings.data.items}
+              findings={visibleItems}
               onSelect={(finding) => update({ f: finding.id }, false)}
+              selectable
+              selectedIds={selectedIds}
+              onToggleSelect={toggleSelect}
+              onToggleSelectAll={toggleSelectAllVisible}
+              selectionMode={mobileSelectMode}
+              selectionDisabled={bulkBusy}
               emptyTitle={hasFilters ? 'No findings match these filters' : 'No findings recorded yet'}
               emptyMessage={
                 hasFilters
@@ -320,6 +490,64 @@ export function FindingsPage() {
           </>
         ) : null}
       </div>
+
+      {selectedIds.size > 0 && (
+        <div
+          role="region"
+          aria-label="Bulk triage actions"
+          className="sticky bottom-3 z-20 mt-4 flex flex-col gap-2 rounded-xl border border-cyan-400/25 bg-slate-950/95 px-4 py-3 shadow-lg shadow-black/40 backdrop-blur sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-center gap-2 text-xs text-slate-200" aria-live="polite">
+            {bulkBusy && <Spinner className="h-3.5 w-3.5 text-cyan-300" />}
+            <span>
+              <span className="font-mono font-semibold text-cyan-300">{selectedIds.size}</span>{' '}
+              finding{selectedIds.size === 1 ? '' : 's'} selected
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={bulkBusy}
+              onClick={() => void applyBulkStatus('acknowledged')}
+            >
+              Acknowledge
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={bulkBusy}
+              onClick={() => void applyBulkStatus('resolved')}
+            >
+              Resolve
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={bulkBusy}
+              onClick={() => void applyBulkStatus('false_positive')}
+            >
+              False positive
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={bulkBusy}
+              onClick={() => void applyBulkStatus('open')}
+            >
+              Reopen
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={bulkBusy}
+              onClick={clearSelection}
+            >
+              Clear
+            </button>
+          </div>
+        </div>
+      )}
 
       <FindingDetail
         findingId={selectedId}

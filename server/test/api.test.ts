@@ -224,6 +224,85 @@ test('CyberShield API and scan pipeline', async (t) => {
     });
   });
 
+  await t.test('findings can be bulk triaged with validation, deduplication, and audit events', async () => {
+    const listed = await api<{ items: Array<{ id: string }> }>('/api/findings?limit=3');
+    assert.equal(listed.res.status, 200);
+    assert.ok(listed.body.items.length >= 2);
+    const [firstId, secondId] = listed.body.items.map((f) => f.id);
+
+    const beforeActivity = await api<{ items: Array<{ type: string; title: string }> }>('/api/activity?limit=100');
+    const ackCountBefore = beforeActivity.body.items.filter((a) => a.type === 'finding.acknowledged').length;
+
+    // Success + deduplication + unknown ID (partial update).
+    const bulk = await api<{
+      status: string;
+      requested: number;
+      unique: number;
+      updated: number;
+      skipped: number;
+      updatedIds: string[];
+      skippedIds: string[];
+    }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: [firstId, firstId, secondId, 'missing-finding-id'], status: 'acknowledged' }),
+    });
+    assert.equal(bulk.res.status, 200);
+    assert.equal(bulk.body.status, 'acknowledged');
+    assert.equal(bulk.body.requested, 4);
+    assert.equal(bulk.body.unique, 3);
+    assert.equal(bulk.body.updated, 2);
+    assert.equal(bulk.body.skipped, 1);
+    assert.deepEqual(bulk.body.updatedIds, [firstId, secondId]);
+    assert.deepEqual(bulk.body.skippedIds, ['missing-finding-id']);
+
+    // Activity/audit records created once per updated unique finding (not duplicates or skipped).
+    const afterActivity = await api<{ items: Array<{ type: string; title: string }> }>('/api/activity?limit=100');
+    const ackCountAfter = afterActivity.body.items.filter((a) => a.type === 'finding.acknowledged').length;
+    assert.equal(ackCountAfter - ackCountBefore, 2);
+
+    // Invalid status rejected.
+    const badStatus = await api<{ error: string }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: [firstId], status: 'bogus' }),
+    });
+    assert.equal(badStatus.res.status, 400);
+
+    // Empty / invalid IDs rejected.
+    const emptyIds = await api<{ error: string }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: [], status: 'resolved' }),
+    });
+    assert.equal(emptyIds.res.status, 400);
+
+    const blankId = await api<{ error: string }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: ['  '], status: 'resolved' }),
+    });
+    assert.equal(blankId.res.status, 400);
+
+    // Batch cap (100) enforced before deduplication.
+    const tooMany = await api<{ error: string }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from({ length: 101 }, () => firstId), status: 'resolved' }),
+    });
+    assert.equal(tooMany.res.status, 400);
+
+    // Reopen updated findings to keep later assertions clean.
+    const reopened = await api<{ updated: number; skipped: number }>('/api/findings/bulk', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ids: [firstId, secondId], status: 'open' }),
+    });
+    assert.equal(reopened.res.status, 200);
+    assert.equal(reopened.body.updated, 2);
+    assert.equal(reopened.body.skipped, 0);
+  });
+
   await t.test('rescan endpoint tracks occurrences and scan history', async () => {
     const rescanned = await api<{
       scan: { status: string; riskScore: number };

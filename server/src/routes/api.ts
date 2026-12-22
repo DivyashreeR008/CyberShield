@@ -392,11 +392,61 @@ apiRouter.get(
   }),
 );
 
+const FINDING_STATUSES: readonly FindingStatus[] = [
+  'open',
+  'acknowledged',
+  'resolved',
+  'false_positive',
+];
+
+const MAX_BULK_TRIAGE_IDS = 100;
+
+// Register bulk triage before `/findings/:id`, otherwise Express treats `bulk`
+// as a finding ID.
+apiRouter.patch(
+  '/findings/bulk',
+  h((req, res) => {
+    const status = req.body?.status as FindingStatus;
+    if (!FINDING_STATUSES.includes(status)) {
+      res.status(400).json({ error: 'Invalid status' });
+      return;
+    }
+    const rawIds: unknown = req.body?.ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      res.status(400).json({ error: 'ids must be a non-empty array' });
+      return;
+    }
+    if (rawIds.length > MAX_BULK_TRIAGE_IDS) {
+      res.status(400).json({ error: `Maximum batch size is ${MAX_BULK_TRIAGE_IDS} finding IDs` });
+      return;
+    }
+    const normalizedIds: string[] = [];
+    for (const entry of rawIds) {
+      if (typeof entry !== 'string' || !entry.trim()) {
+        res.status(400).json({ error: 'Each finding ID must be a non-empty string' });
+        return;
+      }
+      normalizedIds.push(entry.trim());
+    }
+    const uniqueIds = Array.from(new Set(normalizedIds));
+    const result = db.bulkUpdateFindingStatus(uniqueIds, status);
+    res.json({
+      status,
+      requested: rawIds.length,
+      unique: uniqueIds.length,
+      updated: result.updated,
+      skipped: result.skipped,
+      updatedIds: result.updatedIds,
+      skippedIds: result.skippedIds,
+    });
+  }),
+);
+
 apiRouter.patch(
   '/findings/:id',
   h((req, res) => {
     const status = req.body?.status as FindingStatus;
-    if (!['open', 'acknowledged', 'resolved', 'false_positive'].includes(status)) {
+    if (!FINDING_STATUSES.includes(status)) {
       res.status(400).json({ error: 'Invalid status' });
       return;
     }
