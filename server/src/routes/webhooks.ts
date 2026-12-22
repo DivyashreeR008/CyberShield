@@ -36,16 +36,63 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
     return;
   }
 
-  if (event.name !== 'pull_request') {
-    res.status(202).json({ ok: true, ignored: event.name });
-    return;
-  }
-
   let body: PrEventPayload;
   try {
     body = JSON.parse(payload.toString('utf8')) as PrEventPayload;
   } catch {
-    res.status(400).json({ error: 'Malformed JSON payload' });
+    if (event.name === 'pull_request') {
+      res.status(400).json({ error: 'Malformed JSON payload' });
+      return;
+    }
+    body = {} as PrEventPayload;
+  }
+  const repoFullName = body.repository?.full_name ?? null;
+  // Only metadata is recorded for rejected or duplicate deliveries,
+  // never the payload, which can hold code or other sensitive data.
+  const deliveryMeta = { delivery: event.delivery || null, event: event.name, repository: repoFullName };
+
+  const allowed = settings.githubAllowedRepos ?? [];
+  if (allowed.length > 0 && !(repoFullName && allowed.includes(repoFullName.toLowerCase()))) {
+    logger.warn('webhook rejected: repository not allow-listed', deliveryMeta);
+    db.addActivity('webhook.rejected', {
+      repoFullName: repoFullName ?? 'unknown',
+      title: `Webhook rejected · ${event.name}`,
+      message: `${repoFullName ?? 'Unknown repository'} is not in the allowed repositories`,
+      meta: deliveryMeta,
+    });
+    res.status(403).json({ error: 'Repository is not allowed to send webhooks', repository: repoFullName });
+    return;
+  }
+
+  // GitHub redelivers events (manually or after timeouts) with the same
+  // X-GitHub-Delivery id, so a repeated id must not trigger a second scan.
+  if (event.delivery) {
+    const isNew = db.recordWebhookDelivery({
+      deliveryId: event.delivery,
+      event: event.name,
+      action: body.action ?? null,
+      repository: repoFullName,
+      status: 'received',
+    });
+    if (!isNew) {
+      logger.info('webhook duplicate delivery ignored', deliveryMeta);
+      db.addActivity('webhook.duplicate', {
+        repoFullName: repoFullName ?? 'unknown',
+        title: `Duplicate webhook · ${event.name}`,
+        message: `Delivery ${event.delivery} was already received`,
+        meta: deliveryMeta,
+      });
+      res.status(202).json({ ok: true, duplicate: true, delivery: event.delivery });
+      return;
+    }
+  }
+  const markDelivery = (status: string): void => {
+    if (event.delivery) db.updateWebhookDeliveryStatus(event.delivery, status);
+  };
+
+  if (event.name !== 'pull_request') {
+    markDelivery('ignored');
+    res.status(202).json({ ok: true, ignored: event.name });
     return;
   }
 
@@ -57,14 +104,17 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
   });
 
   if (!SCAN_ACTIONS.has(body.action ?? '')) {
+    markDelivery('ignored');
     res.status(202).json({ ok: true, ignored: `action:${body.action}` });
     return;
   }
   if (!settings.githubAutoScan) {
+    markDelivery('ignored');
     res.status(202).json({ ok: true, ignored: 'auto-scan disabled' });
     return;
   }
   if (!body.pull_request || !body.repository) {
+    markDelivery('invalid');
     res.status(400).json({ error: 'Missing pull_request/repository in payload' });
     return;
   }
@@ -102,6 +152,7 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
   });
 
   // Acknowledge immediately; scan in the background.
+  markDelivery('queued');
   res.status(202).json({ ok: true, queued: true, pullRequestId: record.id });
   void runScan(record.id, { trigger: 'webhook' })
     .then((outcome) => {

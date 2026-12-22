@@ -65,6 +65,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   githubToken: config.githubToken,
   githubWebhookSecret: config.githubWebhookSecret,
   githubAutoScan: config.githubAutoScan,
+  githubAllowedRepos: config.githubAllowedRepos,
   postComments: true,
   aiMode: config.aiMode,
   aiBaseUrl: config.aiBaseUrl,
@@ -183,6 +184,15 @@ CREATE TABLE IF NOT EXISTS activity (
   created_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  delivery_id   TEXT PRIMARY KEY,
+  event         TEXT NOT NULL,
+  action        TEXT,
+  repository    TEXT,
+  received_at   TEXT NOT NULL,
+  status        TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -208,6 +218,7 @@ CREATE INDEX IF NOT EXISTS idx_findings_seen ON findings(first_seen_at);
 CREATE INDEX IF NOT EXISTS idx_scans_pr ON scans(pull_request_id);
 CREATE INDEX IF NOT EXISTS idx_scans_started ON scans(started_at);
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at);
+CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_received ON webhook_deliveries(received_at);
 `;
 
 const nowIso = (): string => new Date().toISOString();
@@ -225,6 +236,7 @@ class CyberShieldDb {
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
     this.db.exec(SCHEMA);
+    this.pruneWebhookDeliveries();
   }
 
   private stmt(sql: string): StatementSync {
@@ -325,6 +337,45 @@ class CyberShieldDb {
     );
   }
 
+  // ── Webhook deliveries ──────────────────────────────────────────────────
+
+  /**
+   * Record a webhook delivery by its `X-GitHub-Delivery` id. Returns false
+   * when the id was already recorded, meaning the delivery is a duplicate.
+   */
+  recordWebhookDelivery(input: {
+    deliveryId: string;
+    event: string;
+    action?: string | null;
+    repository?: string | null;
+    status: string;
+  }): boolean {
+    this.pruneWebhookDeliveries();
+    const existing = this.get('SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?', input.deliveryId);
+    if (existing) return false;
+    this.run(
+      `INSERT INTO webhook_deliveries (delivery_id, event, action, repository, received_at, status)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      input.deliveryId,
+      input.event,
+      input.action ?? null,
+      input.repository ?? null,
+      nowIso(),
+      input.status,
+    );
+    return true;
+  }
+
+  updateWebhookDeliveryStatus(deliveryId: string, status: string): void {
+    this.run('UPDATE webhook_deliveries SET status = ? WHERE delivery_id = ?', status, deliveryId);
+  }
+
+  /** Forget deliveries older than `maxAgeDays`; GitHub only redelivers recent ones. */
+  pruneWebhookDeliveries(maxAgeDays = 7): void {
+    const cutoff = new Date(Date.now() - maxAgeDays * 24 * 60 * 60 * 1000).toISOString();
+    this.run('DELETE FROM webhook_deliveries WHERE received_at < ?', cutoff);
+  }
+
   // ── Settings ────────────────────────────────────────────────────────────
 
   getSettings(): AppSettings {
@@ -346,6 +397,7 @@ class CyberShieldDb {
       'githubToken',
       'githubWebhookSecret',
       'githubAutoScan',
+      'githubAllowedRepos',
       'postComments',
       'aiMode',
       'aiBaseUrl',

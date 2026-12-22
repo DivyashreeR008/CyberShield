@@ -236,6 +236,7 @@ export interface SettingsInfo {
   githubWebhookSecret: string;
   githubWebhookSecretSet: boolean;
   githubAutoScan: boolean;
+  githubAllowedRepos: string[];
   postComments: boolean;
   aiMode: 'offline' | 'openai-compatible';
   aiBaseUrl: string;

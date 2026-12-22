@@ -252,6 +252,8 @@ export interface ActivityEvent {
     | 'finding.acknowledged'
     | 'comment.posted'
     | 'webhook.received'
+    | 'webhook.duplicate'
+    | 'webhook.rejected'
     | 'repo.added'
     | 'settings.updated';
   repoFullName: string;
@@ -267,6 +269,8 @@ export interface AppSettings {
   githubToken: string;
   githubWebhookSecret: string;
   githubAutoScan: boolean;
+  /** Repositories (`owner/repo`) allowed to send webhooks; empty allows any. */
+  githubAllowedRepos: string[];
   postComments: boolean;
   aiMode: AiMode;
   aiBaseUrl: string;

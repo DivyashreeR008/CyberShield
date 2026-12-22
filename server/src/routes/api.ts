@@ -2,6 +2,7 @@
  * CyberShield REST API — powers the CyberShield Security Center.
  */
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { parseRepoList } from '../config';
 import { db } from '../db';
 import { logger } from '../logger';
 import { GitHubClient, GitHubError } from '../github/client';
@@ -530,6 +531,7 @@ apiRouter.get(
       githubWebhookSecret: maskSecret(s.githubWebhookSecret),
       githubWebhookSecretSet: Boolean(s.githubWebhookSecret),
       githubAutoScan: s.githubAutoScan,
+      githubAllowedRepos: s.githubAllowedRepos,
       postComments: s.postComments,
       aiMode: s.aiMode,
       aiBaseUrl: s.aiBaseUrl,
@@ -578,6 +580,16 @@ apiRouter.put(
     }
     if (typeof body.githubAutoScan === 'boolean') patch.githubAutoScan = body.githubAutoScan;
     if (typeof body.postComments === 'boolean') patch.postComments = body.postComments;
+    if (body.githubAllowedRepos !== undefined) {
+      const { repos, invalid } = parseRepoList(body.githubAllowedRepos);
+      if (invalid.length > 0) {
+        res.status(400).json({
+          error: `Allowed repositories must be "owner/repo": ${invalid.slice(0, 5).join(', ')}`,
+        });
+        return;
+      }
+      patch.githubAllowedRepos = repos;
+    }
 
     const saved = db.saveSettings(patch);
     if (Object.keys(patch).length > 0) {
