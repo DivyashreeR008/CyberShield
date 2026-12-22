@@ -12,7 +12,8 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useApi } from '../lib/hooks';
+import { useApi, useToast } from '../lib/hooks';
+import type { Repository } from '../lib/types';
 import { filterRepos, initials, isRepositorySort, sortRepos, timeAgo } from '../lib/format';
 import {
   EmptyState,
@@ -39,11 +40,42 @@ function avatarGradient(name: string): string {
 
 export function RepositoriesPage() {
   const repos = useApi(() => api.repos(), []);
+  const { toast } = useToast();
   const [params, setParams] = useSearchParams();
   const query = params.get('q') ?? '';
   const sortParam = params.get('sort');
   const sort = isRepositorySort(sortParam) ? sortParam : 'risk';
   const [searchInput, setSearchInput] = useState(query);
+  const [connectInput, setConnectInput] = useState('');
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const [connectedResult, setConnectedResult] = useState<{
+    repository: Repository;
+    imported: number;
+  } | null>(null);
+
+  const handleConnect = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const target = connectInput.trim();
+    if (!target) {
+      setConnectError('Enter a repository as owner/repo.');
+      return;
+    }
+    setConnecting(true);
+    setConnectError(null);
+    setConnectedResult(null);
+    try {
+      const res = await api.connectRepo(target);
+      setConnectedResult({ repository: res.repository, imported: res.imported });
+      setConnectInput('');
+      toast(`Connected ${res.repository.fullName} (${res.imported} open PRs)`, 'success');
+      repos.refetch();
+    } catch (err) {
+      setConnectError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setConnecting(false);
+    }
+  };
 
   useEffect(() => setSearchInput(query), [query]);
 
@@ -96,11 +128,52 @@ export function RepositoriesPage() {
         title="Repositories"
         description="Every repository protected by CyberShield pull request scanning, ranked by current open risk."
         actions={
-          <Link to="/settings" className="btn btn-primary btn-sm">
-            <Plus className="h-3.5 w-3.5" /> Connect repository
+          <Link to="/settings" className="btn btn-sm">
+            GitHub settings
           </Link>
         }
       />
+
+      <form onSubmit={handleConnect} className="panel mb-4 p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="min-w-0 flex-1">
+            <label htmlFor="connect-repo-input" className="sr-only">
+              GitHub repository (owner/repo)
+            </label>
+            <input
+              id="connect-repo-input"
+              value={connectInput}
+              onChange={(event) => setConnectInput(event.target.value)}
+              placeholder="owner/repo (e.g. acme/web-app)"
+              className="input font-mono text-[12px]"
+              spellCheck={false}
+              autoComplete="off"
+            />
+          </div>
+          <button type="submit" className="btn btn-primary btn-sm shrink-0" disabled={connecting}>
+            <Plus className="h-3.5 w-3.5" />
+            {connecting ? 'Connecting...' : 'Connect repository'}
+          </button>
+        </div>
+        {connectError && (
+          <p className="mt-2 text-[11.5px] text-rose-300" role="alert">
+            {connectError}
+          </p>
+        )}
+        {connectedResult && (
+          <p className="mt-2 text-[11.5px] text-emerald-300">
+            Connected{' '}
+            <Link
+              to={`/repos/${connectedResult.repository.fullName}`}
+              className="font-mono underline hover:text-emerald-200"
+            >
+              {connectedResult.repository.fullName}
+            </Link>{' '}
+            and imported {connectedResult.imported} open pull request
+            {connectedResult.imported === 1 ? '' : 's'}. Open a pull request to run a scan.
+          </p>
+        )}
+      </form>
 
       {repos.error && !repos.data ? (
         <ErrorPanel message={repos.error} onRetry={repos.refetch} />

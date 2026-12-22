@@ -437,11 +437,17 @@ class CyberShieldDb {
     if (existing) {
       this.run(
         `UPDATE repositories SET description = COALESCE(?, description),
+           default_branch = COALESCE(?, default_branch),
+           is_private = COALESCE(?, is_private),
            language = COALESCE(?, language), url = COALESCE(?, url),
+           source = COALESCE(?, source),
            updated_at = ? WHERE id = ?`,
         input.description ?? null,
+        input.defaultBranch ?? null,
+        input.isPrivate === undefined ? null : input.isPrivate ? 1 : 0,
         input.language ?? null,
         input.url ?? null,
+        input.source ?? null,
         ts,
         existing.id,
       );

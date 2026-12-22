@@ -148,10 +148,169 @@ apiRouter.get(
 
 // ── Repositories ────────────────────────────────────────────────────────────
 
+const REPO_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
+
+function parseRepoInput(body: unknown): { owner: string; repo: string } | null {
+  if (!body || typeof body !== 'object') return null;
+  const record = body as Record<string, unknown>;
+  if (typeof record.fullName === 'string') {
+    const parts = record.fullName.trim().split('/');
+    if (parts.length === 2 && REPO_SEGMENT_RE.test(parts[0]) && REPO_SEGMENT_RE.test(parts[1])) {
+      return { owner: parts[0], repo: parts[1] };
+    }
+    return null;
+  }
+  if (typeof record.owner === 'string' && typeof record.repo === 'string') {
+    const owner = record.owner.trim();
+    const repo = record.repo.trim();
+    if (REPO_SEGMENT_RE.test(owner) && REPO_SEGMENT_RE.test(repo)) {
+      return { owner, repo };
+    }
+  }
+  return null;
+}
+
+async function connectOrSyncGitHubRepo(owner: string, repo: string) {
+  const settings = db.getSettings();
+  const token = settings.githubToken?.trim();
+  if (!token) {
+    throw new GitHubError(
+      'GitHub token is required to connect or sync a repository.',
+      400,
+      'Add a personal access token in Settings (repo scope for private repos, public_repo for public repos).',
+    );
+  }
+
+  const client = new GitHubClient(token);
+  const ghRepo = await client.getRepo(owner, repo);
+  const ghPulls = await client.listPulls(ghRepo.owner.login, ghRepo.name, 'open');
+
+  const existed = Boolean(db.getRepository(ghRepo.full_name));
+  const repository = db.upsertRepository({
+    fullName: ghRepo.full_name,
+    name: ghRepo.name,
+    owner: ghRepo.owner.login,
+    description: ghRepo.description,
+    defaultBranch: ghRepo.default_branch,
+    isPrivate: ghRepo.private,
+    language: ghRepo.language,
+    url: ghRepo.html_url,
+    source: 'github',
+  });
+
+  const existingNumbers = new Set(
+    db.listPullRequests({ repo: repository.fullName, limit: 1000 }).items.map((p) => p.number),
+  );
+  let created = 0;
+  let updated = 0;
+  const importedPulls = [];
+  for (const p of ghPulls) {
+    if (existingNumbers.has(p.number)) updated += 1;
+    else created += 1;
+    importedPulls.push(
+      db.upsertPullRequest({
+        repoId: repository.id,
+        number: p.number,
+        title: p.title,
+        author: p.user?.login ?? 'unknown',
+        state: p.merged_at ? 'merged' : p.state,
+        headRef: p.head.ref,
+        baseRef: p.base.ref,
+        headSha: p.head.sha,
+        baseSha: p.base.sha,
+        url: p.html_url,
+        additions: p.additions,
+        deletions: p.deletions,
+        changedFiles: p.changed_files,
+        createdAt: p.created_at,
+        updatedAt: p.updated_at,
+        mergedAt: p.merged_at,
+      }),
+    );
+  }
+
+  if (!existed) {
+    db.addActivity('repo.added', {
+      repoFullName: repository.fullName,
+      title: `Connected ${repository.fullName}`,
+      message: `Imported ${ghPulls.length} open pull request${ghPulls.length === 1 ? '' : 's'}.`,
+    });
+  }
+
+  const refreshed = db.getRepository(repository.fullName) ?? repository;
+  return {
+    existed,
+    repository: refreshed,
+    imported: ghPulls.length,
+    created,
+    updated,
+    pulls: importedPulls,
+  };
+}
+
 apiRouter.get(
   '/repos',
   h((req, res) => {
     res.json({ items: db.listRepositories() });
+  }),
+);
+
+apiRouter.post(
+  '/repos',
+  h(async (req, res) => {
+    const parsed = parseRepoInput(req.body);
+    if (!parsed) {
+      res.status(400).json({ error: 'Provide a valid repository as "owner/repo" or { owner, repo }.' });
+      return;
+    }
+    try {
+      const result = await connectOrSyncGitHubRepo(parsed.owner, parsed.repo);
+      res.status(result.existed ? 200 : 201).json({
+        repository: result.repository,
+        imported: result.imported,
+        created: result.created,
+        updated: result.updated,
+      });
+    } catch (err) {
+      if (err instanceof GitHubError) {
+        const status = err.status === 0 ? 502 : err.status;
+        res.status(status).json({
+          error: err.hint ? `${err.message} ${err.hint}` : err.message,
+        });
+        return;
+      }
+      throw err;
+    }
+  }),
+);
+
+apiRouter.post(
+  '/repos/:owner/:repo/sync',
+  h(async (req, res) => {
+    const owner = String(req.params.owner ?? '').trim();
+    const repo = String(req.params.repo ?? '').trim();
+    if (!REPO_SEGMENT_RE.test(owner) || !REPO_SEGMENT_RE.test(repo)) {
+      res.status(400).json({ error: 'Invalid repository owner or name.' });
+      return;
+    }
+    try {
+      const result = await connectOrSyncGitHubRepo(owner, repo);
+      res.json({
+        repository: result.repository,
+        imported: result.imported,
+        created: result.created,
+        updated: result.updated,
+      });
+    } catch (err) {
+      if (err instanceof GitHubError) {
+        const status = err.status === 0 ? 502 : err.status;
+        res.status(status).json({
+          error: err.hint ? `${err.message} ${err.hint}` : err.message,
+        });
+        return;
+      }
+      throw err;
+    }
   }),
 );
 

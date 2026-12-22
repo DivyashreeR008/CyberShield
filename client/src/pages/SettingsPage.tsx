@@ -278,8 +278,10 @@ export function SettingsPage() {
                     configured={form.githubTokenSet}
                   />
                   <span className="mt-1.5 block text-[10px] leading-relaxed text-slate-600">
-                    Requires <span className="font-mono text-slate-500">repo</span> scope. Tokens stay
-                    in your local database and are masked in the API.
+                    Requires <span className="font-mono text-slate-500">repo</span> scope for private
+                    repos (<span className="font-mono text-slate-500">public_repo</span> for public
+                    repos) and <span className="font-mono text-slate-500">pull_requests: write</span>{' '}
+                    to publish comments. Tokens stay in your local database and are masked in the API.
                   </span>
                 </label>
                 <label className="block">

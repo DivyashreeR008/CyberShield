@@ -1,4 +1,5 @@
 /** Single repository posture and pull request history. */
+import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -6,10 +7,11 @@ import {
   GitPullRequest,
   Globe2,
   Lock,
+  RefreshCw,
   ScanLine,
 } from 'lucide-react';
 import { api } from '../lib/api';
-import { useApi } from '../lib/hooks';
+import { useApi, useToast } from '../lib/hooks';
 import { GRADE_META, TRIGGER_LABEL, formatDuration, riskLabel, timeAgo } from '../lib/format';
 import { RiskGauge } from '../components/RiskGauge';
 import { BarList, SeverityDonut } from '../components/charts';
@@ -29,6 +31,21 @@ export function RepositoryPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
   const fullName = `${owner ?? ''}/${repo ?? ''}`;
   const detail = useApi(() => api.repo(fullName), [fullName]);
+  const { toast } = useToast();
+  const [syncing, setSyncing] = useState(false);
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      const res = await api.syncRepo(fullName);
+      toast(`Synced ${res.imported} open PRs (${res.created} new, ${res.updated} updated)`, 'success');
+      detail.refetch();
+    } catch (err) {
+      toast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   if (detail.loading && !detail.data) return <LoadingPage />;
   if (detail.error || !detail.data) {
@@ -74,6 +91,12 @@ export function RepositoryPage() {
         }
         actions={
           <>
+            {repository.source === 'github' && (
+              <button className="btn btn-sm" onClick={handleSync} disabled={syncing}>
+                <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                {syncing ? 'Syncing...' : 'Sync PRs'}
+              </button>
+            )}
             {repository.url && (
               <a
                 href={repository.url}

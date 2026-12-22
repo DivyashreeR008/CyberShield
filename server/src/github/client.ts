@@ -58,7 +58,7 @@ const API_VERSION = '2022-11-28';
 export class GitHubClient {
   constructor(
     private readonly token: string | undefined,
-    private readonly baseUrl = 'https://api.github.com',
+    private readonly baseUrl = process.env.GITHUB_API_BASE_URL || 'https://api.github.com',
   ) {}
 
   get authenticated(): boolean {
@@ -112,7 +112,15 @@ export class GitHubClient {
   }
 
   async listPulls(owner: string, repo: string, state: 'open' | 'closed' | 'all' = 'open'): Promise<GhPull[]> {
-    return this.request(`/repos/${owner}/${repo}/pulls?state=${state}&per_page=100&sort=updated`);
+    const pulls: GhPull[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const batch = await this.request<GhPull[]>(
+        `/repos/${owner}/${repo}/pulls?state=${state}&per_page=100&sort=updated&page=${page}`,
+      );
+      pulls.push(...batch);
+      if (batch.length < 100) break;
+    }
+    return pulls;
   }
 
   async getPull(owner: string, repo: string, number: number): Promise<GhPull> {
