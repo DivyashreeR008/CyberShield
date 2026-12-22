@@ -9,7 +9,7 @@ body:
       value: |
         Thanks for helping improve CyberShield. Please search existing issues before opening a new one.
 
-        **Do not include GitHub tokens, API keys, webhook secrets, private source code, or personal data.** For security vulnerabilities, use the private reporting link in the issue chooser instead of this form.
+        **Do not include GitHub tokens, API keys, webhook secrets, private source code, or personal data.** For security vulnerabilities, use [private vulnerability reporting](https://github.com/DivyashreeR008/CyberShield/security/advisories/new) instead of this form.
   - type: textarea
     id: summary
     attributes:

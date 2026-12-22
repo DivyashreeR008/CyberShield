@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
+  - name: README
+    url: https://github.com/DivyashreeR008/CyberShield/blob/main/README.md
+    about: Project overview, quick start, configuration, and API reference.
   - name: Contributor guide
     url: https://github.com/DivyashreeR008/CyberShield/blob/main/CONTRIBUTING.md
     about: Setup, workflow, testing, and pull request expectations.

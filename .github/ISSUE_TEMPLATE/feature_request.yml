@@ -9,7 +9,7 @@ body:
       value: |
         Thanks for suggesting an improvement. Please keep the proposal scoped and explain the user problem before the implementation.
 
-        For security vulnerabilities, use the private reporting link in the issue chooser instead of this form.
+        For security vulnerabilities, use [private vulnerability reporting](https://github.com/DivyashreeR008/CyberShield/security/advisories/new) instead of this form.
   - type: textarea
     id: problem
     attributes:
