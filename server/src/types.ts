@@ -272,6 +272,7 @@ export interface AppSettings {
   /** Repositories (`owner/repo`) allowed to send webhooks; empty allows any. */
   githubAllowedRepos: string[];
   postComments: boolean;
+  postInlineComments: boolean;
   aiMode: AiMode;
   aiBaseUrl: string;
   aiApiKey: string;

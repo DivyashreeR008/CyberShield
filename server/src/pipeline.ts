@@ -5,7 +5,7 @@
 import { analyzeFindings, type AnalysisTarget } from './ai/provider';
 import { computeRiskScore, db, emptyCounts, gradeFor } from './db';
 import { scanFiles } from './engine/scanner';
-import { GitHubClient, splitRepo } from './github/client';
+import { GitHubClient, splitRepo, type InlineReviewCommentInput } from './github/client';
 import { loadDemoFiles } from './seed/fixtures';
 import { contentFromPatch, parseUnifiedDiff } from './utils/diff';
 import { logger } from './logger';
@@ -58,6 +58,65 @@ function tally(findings: Array<{ severity: Severity }>): ScanCounts {
   const counts = emptyCounts();
   for (const f of findings) counts[f.severity] += 1;
   return counts;
+}
+
+interface InlineCandidateFinding {
+  ruleId: string;
+  ruleName: string;
+  severity: Severity;
+  score: number;
+  file: string;
+  lineStart: number;
+  message: string;
+  remediation: string;
+  fingerprint: string;
+  ai?: { fixSuggestion: string } | null;
+}
+
+const MAX_INLINE_COMMENTS = 20;
+const FINGERPRINT_MARKER_RE = /<!--\s*cybershield:fingerprint=([a-f0-9]+)\s*-->/i;
+
+/** Select and format up to 20 highest-scoring findings anchored to changed PR lines. */
+export function buildInlineReviewComments(
+  files: FileScanInput[],
+  findings: InlineCandidateFinding[],
+  alreadyPosted: Set<string> = new Set(),
+  maxComments = MAX_INLINE_COMMENTS,
+): Array<{ comment: InlineReviewCommentInput; fingerprint: string }> {
+  const changedByPath = new Map<string, Set<number>>();
+  for (const f of files) {
+    changedByPath.set(f.path, new Set(f.changedLines));
+  }
+
+  const eligible = findings
+    .filter((f) => {
+      if (alreadyPosted.has(f.fingerprint)) return false;
+      const changed = changedByPath.get(f.file);
+      return Boolean(changed && changed.has(f.lineStart));
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, maxComments);
+
+  return eligible.map((f) => {
+    const fix = f.ai?.fixSuggestion?.trim() || f.remediation;
+    const bodyLines = [
+      `${SEVERITY_EMOJI[f.severity]} **${f.severity.toUpperCase()} · ${f.ruleId} (${f.ruleName})**`,
+      '',
+      f.message,
+      '',
+      `💡 **Fix:** ${fix}`,
+      `<!-- cybershield:fingerprint=${f.fingerprint} -->`,
+    ];
+    return {
+      fingerprint: f.fingerprint,
+      comment: {
+        path: f.file,
+        line: f.lineStart,
+        side: 'RIGHT',
+        body: bodyLines.join('\n'),
+      },
+    };
+  });
 }
 
 /** Markdown body published to the pull request. */
@@ -276,17 +335,64 @@ export async function runScan(pullRequestId: string, opts: RunScanOptions): Prom
         commentPosted = true;
         commentSimulated = true;
       } else if (settings.githubToken) {
-        try {
-          const client = new GitHubClient(settings.githubToken);
-          const { owner, repo: name } = splitRepo(repo.fullName);
-          commentUrl = await client.postPullComment(owner, name, pr.number, commentBody);
-          commentPosted = true;
-        } catch (err) {
-          logger.warn('failed to publish PR comment', {
-            repo: repo.fullName,
-            pr: pr.number,
-            error: err instanceof Error ? err.message : String(err),
-          });
+        const client = new GitHubClient(settings.githubToken);
+        const { owner, repo: name } = splitRepo(repo.fullName);
+
+        let inlinePosted = false;
+        if (settings.postInlineComments && findingsPayload.length > 0) {
+          const postedSet = db.getPostedInlineFingerprints(pr.id, pr.headSha);
+          try {
+            const existingComments = await client.listPullReviewComments(owner, name, pr.number);
+            for (const c of existingComments) {
+              if (c.commit_id && pr.headSha && c.commit_id !== pr.headSha) continue;
+              const match = FINGERPRINT_MARKER_RE.exec(c.body ?? '');
+              if (match?.[1]) postedSet.add(match[1]);
+            }
+          } catch {
+            /* best-effort check; local DB tracking still guards against duplicates */
+          }
+
+          const inlineEntries = buildInlineReviewComments(files, findingsPayload, postedSet);
+          if (inlineEntries.length > 0) {
+            try {
+              const review = await client.createPullReview(owner, name, pr.number, {
+                commitId: pr.headSha || undefined,
+                body: commentBody,
+                event: 'COMMENT',
+                comments: inlineEntries.map((e) => e.comment),
+              });
+              db.recordPostedInlineFingerprints(
+                pr.id,
+                pr.headSha,
+                inlineEntries.map((e) => e.fingerprint),
+              );
+              commentUrl = review.html_url;
+              commentPosted = true;
+              inlinePosted = true;
+            } catch (err) {
+              logger.warn('failed to publish inline PR review; falling back to summary comment', {
+                repo: repo.fullName,
+                pr: pr.number,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          } else if (postedSet.size > 0) {
+            inlinePosted = true;
+            commentPosted = true;
+          }
+        }
+
+        if (!inlinePosted) {
+          try {
+            commentUrl = await client.postPullComment(owner, name, pr.number, commentBody);
+            commentPosted = true;
+          } catch (err) {
+            logger.warn('failed to publish PR comment', {
+              repo: repo.fullName,
+              pr: pr.number,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
         }
       }
     }
