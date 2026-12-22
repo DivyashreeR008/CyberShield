@@ -224,6 +224,7 @@ export function SettingsPage() {
     githubAutoScan: form.githubAutoScan,
     githubAllowedRepos: allowedReposText,
     postComments: form.postComments,
+    postInlineComments: form.postInlineComments ?? true,
   };
 
   const aiPatch = {
@@ -327,6 +328,12 @@ export function SettingsPage() {
                   description="Post the CyberShield security summary after each completed scan."
                   checked={form.postComments}
                   onChange={(next) => setField('postComments', next)}
+                />
+                <Toggle
+                  label="Publish inline review comments"
+                  description="Anchor up to 20 findings to changed PR lines (falls back to summary on failure)."
+                  checked={form.postInlineComments ?? true}
+                  onChange={(next) => setField('postInlineComments', next)}
                 />
               </div>
 

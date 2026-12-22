@@ -67,6 +67,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   githubAutoScan: config.githubAutoScan,
   githubAllowedRepos: config.githubAllowedRepos,
   postComments: true,
+  postInlineComments: true,
   aiMode: config.aiMode,
   aiBaseUrl: config.aiBaseUrl,
   aiApiKey: config.aiApiKey,
@@ -219,6 +220,14 @@ CREATE INDEX IF NOT EXISTS idx_scans_pr ON scans(pull_request_id);
 CREATE INDEX IF NOT EXISTS idx_scans_started ON scans(started_at);
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at);
 CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_received ON webhook_deliveries(received_at);
+
+CREATE TABLE IF NOT EXISTS inline_comments (
+  pull_request_id TEXT NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+  head_sha        TEXT NOT NULL,
+  fingerprint     TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  PRIMARY KEY (pull_request_id, head_sha, fingerprint)
+);
 `;
 
 const nowIso = (): string => new Date().toISOString();
@@ -399,6 +408,7 @@ class CyberShieldDb {
       'githubAutoScan',
       'githubAllowedRepos',
       'postComments',
+      'postInlineComments',
       'aiMode',
       'aiBaseUrl',
       'aiApiKey',
@@ -417,6 +427,31 @@ class CyberShieldDb {
       );
     }
     return merged;
+  }
+
+  getPostedInlineFingerprints(pullRequestId: string, headSha: string): Set<string> {
+    if (!headSha) return new Set();
+    const rows = this.all<{ fingerprint: string }>(
+      'SELECT fingerprint FROM inline_comments WHERE pull_request_id = ? AND head_sha = ?',
+      pullRequestId,
+      headSha,
+    );
+    return new Set(rows.map((r) => r.fingerprint));
+  }
+
+  recordPostedInlineFingerprints(pullRequestId: string, headSha: string, fingerprints: string[]): void {
+    if (!headSha || fingerprints.length === 0) return;
+    const ts = nowIso();
+    for (const fp of fingerprints) {
+      this.run(
+        `INSERT OR IGNORE INTO inline_comments (pull_request_id, head_sha, fingerprint, created_at)
+         VALUES (?, ?, ?, ?)`,
+        pullRequestId,
+        headSha,
+        fp,
+        ts,
+      );
+    }
   }
 
   // ── Repositories ────────────────────────────────────────────────────────

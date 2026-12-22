@@ -533,6 +533,7 @@ apiRouter.get(
       githubAutoScan: s.githubAutoScan,
       githubAllowedRepos: s.githubAllowedRepos,
       postComments: s.postComments,
+      postInlineComments: s.postInlineComments,
       aiMode: s.aiMode,
       aiBaseUrl: s.aiBaseUrl,
       aiApiKey: maskSecret(s.aiApiKey),
@@ -580,6 +581,7 @@ apiRouter.put(
     }
     if (typeof body.githubAutoScan === 'boolean') patch.githubAutoScan = body.githubAutoScan;
     if (typeof body.postComments === 'boolean') patch.postComments = body.postComments;
+    if (typeof body.postInlineComments === 'boolean') patch.postInlineComments = body.postInlineComments;
     if (body.githubAllowedRepos !== undefined) {
       const { repos, invalid } = parseRepoList(body.githubAllowedRepos);
       if (invalid.length > 0) {

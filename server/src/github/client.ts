@@ -55,10 +55,17 @@ export interface GhPullFile {
 
 const API_VERSION = '2022-11-28';
 
+export interface InlineReviewCommentInput {
+  path: string;
+  line: number;
+  side: 'RIGHT';
+  body: string;
+}
+
 export class GitHubClient {
   constructor(
     private readonly token: string | undefined,
-    private readonly baseUrl = 'https://api.github.com',
+    private readonly baseUrl = process.env.GITHUB_API_BASE_URL || 'https://api.github.com',
   ) {}
 
   get authenticated(): boolean {
@@ -156,6 +163,37 @@ export class GitHubClient {
       body: JSON.stringify({ body }),
     });
     return res.html_url;
+  }
+
+  async listPullReviewComments(
+    owner: string,
+    repo: string,
+    number: number,
+  ): Promise<Array<{ id: number; path: string; line?: number | null; commit_id?: string; body: string }>> {
+    return this.request(`/repos/${owner}/${repo}/pulls/${number}/comments?per_page=100`);
+  }
+
+  async createPullReview(
+    owner: string,
+    repo: string,
+    number: number,
+    input: {
+      commitId?: string;
+      body?: string;
+      event?: 'COMMENT';
+      comments: InlineReviewCommentInput[];
+    },
+  ): Promise<{ id: number; html_url: string }> {
+    return this.request(`/repos/${owner}/${repo}/pulls/${number}/reviews`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        commit_id: input.commitId,
+        body: input.body,
+        event: input.event ?? 'COMMENT',
+        comments: input.comments,
+      }),
+    });
   }
 }
 

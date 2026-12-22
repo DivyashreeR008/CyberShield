@@ -238,6 +238,7 @@ export interface SettingsInfo {
   githubAutoScan: boolean;
   githubAllowedRepos: string[];
   postComments: boolean;
+  postInlineComments?: boolean;
   aiMode: 'offline' | 'openai-compatible';
   aiBaseUrl: string;
   aiApiKey: string;
