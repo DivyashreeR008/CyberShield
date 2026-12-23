@@ -48,6 +48,14 @@ describe('formatDuration', () => {
     expect(formatDuration(65_000)).toBe('1m 5s');
     expect(formatDuration(120_400)).toBe('2m 0s');
   });
+
+  it('rounds to whole seconds before splitting minutes so the seconds field never shows 60', () => {
+    expect(formatDuration(119_499)).toBe('1m 59s');
+    expect(formatDuration(119_500)).toBe('2m 0s');
+    expect(formatDuration(119_600)).toBe('2m 0s');
+    expect(formatDuration(120_000)).toBe('2m 0s');
+    expect(formatDuration(179_600)).toBe('3m 0s');
+  });
 });
 
 describe('pluralize', () => {
