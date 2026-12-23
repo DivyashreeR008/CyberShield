@@ -173,8 +173,9 @@ export function formatDuration(ms?: number | null): string {
   if (ms < 1000) return `${ms}ms`;
   const s = ms / 1000;
   if (s < 60) return `${s.toFixed(1)}s`;
-  const m = Math.floor(s / 60);
-  return `${m}m ${Math.round(s % 60)}s`;
+  const totalSeconds = Math.round(s);
+  const m = Math.floor(totalSeconds / 60);
+  return `${m}m ${totalSeconds % 60}s`;
 }
 
 export function pluralize(count: number, singular: string, plural?: string): string {
