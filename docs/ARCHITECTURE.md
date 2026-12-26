@@ -64,3 +64,19 @@ The diagram combines alternative triggers. Webhooks require a configured secret 
 - Webhooks use HMAC verification on the raw body. A missing secret is rejected with 403 and an invalid signature with 401.
 - Demo fixtures are local and comments simulated; GitHub sources require appropriate access. GitHub permission or rate-limit failures can fail collection; inspect the scan error and credentials.
 - External AI receives redacted finding data and PR context; redaction is pattern-based, not a guarantee. Provider failures fall back to built-in analysis and record an error. Comment posting failures are logged without failing the scan. An empty set of scannable files fails rather than reporting a clean scan.
+
+### SQLite startup and recovery
+
+Startup compares SQLite's `user_version` with the ordered migrations in
+`server/src/migrations.ts`. Unversioned databases start at zero. Version 1 uses
+the original idempotent schema, preserving existing rows. A newer database is refused.
+
+Before upgrading a populated file, SQLite writes a consistent snapshot (including
+committed WAL changes) via `VACUUM INTO` to `backups/` beside the database, normally
+`data/backups/`. Allow space for another copy of the database. A failed backup stops
+startup. All pending steps and their version updates commit together under a write lock.
+A failed step rolls back the batch. Correct the failure and restart to retry.
+
+For manual recovery, stop all writers, preserve the database and its WAL/SHM files
+together, and copy the snapshot to a fresh path. Point `DATABASE_URL` at that copy
+and verify it with a compatible server version before resuming service.
