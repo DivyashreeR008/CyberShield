@@ -158,16 +158,18 @@ const migrations: readonly Migration[] = [
   { version: 1, name: 'initial schema', up: db => db.exec(SCHEMA) },
 ];
 
-function version(db: DatabaseSync): number {
-  return Number(db.prepare('PRAGMA user_version').get()!.user_version);
+function version(db: DatabaseSync, latest: number): number {
+  const value = Number(db.prepare('PRAGMA user_version').get()!.user_version);
+  // SQLite permits negative versions, but slice() treats them as offsets from the end.
+  if (value < 0 || value > latest) throw new Error(`Unsupported database version ${value}`);
+  return value;
 }
 
 export function migrate(db: DatabaseSync, databasePath: string, steps = migrations): void {
   for (const [index, step] of steps.entries()) {
     if (step.version !== index + 1) throw new Error('Migration versions must be consecutive from 1');
   }
-  const current = version(db);
-  if (current > steps.length) throw new Error(`Unsupported database version ${current}`);
+  const current = version(db, steps.length);
   if (current === steps.length) return;
 
   // VACUUM INTO includes committed WAL pages and cannot run inside a transaction.
@@ -185,8 +187,7 @@ export function migrate(db: DatabaseSync, databasePath: string, steps = migratio
   db.exec('BEGIN IMMEDIATE');
   try {
     // Another process may have upgraded the database while we waited for the lock.
-    const lockedVersion = version(db);
-    if (lockedVersion > steps.length) throw new Error(`Unsupported database version ${lockedVersion}`);
+    const lockedVersion = version(db, steps.length);
     for (const step of steps.slice(lockedVersion)) {
       try {
         step.up(db);
@@ -197,7 +198,17 @@ export function migrate(db: DatabaseSync, databasePath: string, steps = migratio
     }
     db.exec('COMMIT');
   } catch (error) {
-    db.exec('ROLLBACK');
+    // INSERT OR ROLLBACK may have already ended the transaction. Older Node
+    // releases lack isTransaction, so still attempt cleanup there.
+    if (db.isTransaction !== false) {
+      try {
+        db.exec('ROLLBACK');
+      } catch (rollbackError) {
+        if (!(rollbackError instanceof Error && rollbackError.message.includes('no transaction is active'))) {
+          throw new AggregateError([error, rollbackError], 'SQLite migration and rollback both failed');
+        }
+      }
+    }
     throw error;
   }
 }

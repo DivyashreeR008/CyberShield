@@ -81,3 +81,27 @@ test('a newer database cannot be downgraded', t => {
   assert.throws(() => migrate(db, file), /Unsupported database version 42/);
   assert.equal(version(db), 42);
 });
+
+test('negative user_version cannot skip migrations by indexing from the end', t => {
+  const { db, file, backups } = fixture(t);
+  db.exec('CREATE TABLE legacy(id INTEGER); PRAGMA user_version = -1');
+  assert.throws(() => migrate(db, file, [
+    { version: 1, name: 'first', up: d => d.exec('CREATE TABLE first(id INTEGER)') },
+    { version: 2, name: 'second', up: d => d.exec('CREATE TABLE second(id INTEGER)') },
+  ]), /Unsupported database version -1/);
+  assert.equal(version(db), -1);
+  assert.equal(existsSync(backups), false);
+  assert.equal(db.prepare("SELECT 1 FROM sqlite_schema WHERE name='second'").get(), undefined);
+});
+
+test('SQLite automatic rollback preserves the failing step in the error', t => {
+  const { db, file } = fixture(t);
+  assert.throws(() => migrate(db, file, [
+    { version: 1, name: 'keys', up: d => d.exec('CREATE TABLE keys(id INTEGER PRIMARY KEY)') },
+    { version: 2, name: 'seed', up: d => d.exec('INSERT OR ROLLBACK INTO keys VALUES (1), (1)') },
+  ]), /Migration 2 \(seed\) failed/);
+  assert.equal(version(db), 0);
+  assert.equal(db.prepare('SELECT 1 FROM sqlite_schema').get(), undefined);
+  migrate(db, file);
+  assert.equal(version(db), 1);
+});
