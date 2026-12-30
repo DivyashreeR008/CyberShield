@@ -234,7 +234,7 @@ export function DashboardPage() {
               sub: `${rule.ruleId} · ${SEVERITY_META[rule.severity].label}`,
               value: rule.count,
               severity: rule.severity,
-              href: `/findings?rule=${encodeURIComponent(rule.ruleId)}`,
+              href: `/rules?rule=${encodeURIComponent(rule.ruleId)}`,
             }))}
             emptyLabel="No open findings across the fleet."
           />

@@ -352,3 +352,110 @@ test("continues analysis when cache lookup fails", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("backfills findings beyond aiMaxFindings and skipped items with the built-in engine", async () => {
+  const first = createTarget("limit-first");
+  const skipped = createTarget("limit-skipped");
+  const beyond = createTarget("limit-beyond");
+  const originalFetch = globalThis.fetch;
+  let sentBody = "";
+
+  globalThis.fetch = (async (_url, options) => {
+    sentBody = String(options?.body ?? "");
+    return new Response(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify([
+                {
+                  fingerprint: first.fingerprint,
+                  summary: "LLM summary for first finding.",
+                  exploitability: 91,
+                  exploitScenario: "Exploit scenario.",
+                  fixSuggestion: "Fix suggestion.",
+                },
+              ]),
+            },
+          },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as typeof fetch;
+
+  try {
+    const result = await llmAnalysisBatch(
+      { repo: "test/repo", pr: 5, title: "Limit backfill test" },
+      [first, skipped, beyond],
+      { ...testSettings, aiMaxFindings: 2 },
+    );
+
+    assert.ok(sentBody.includes(first.fingerprint));
+    assert.ok(sentBody.includes(skipped.fingerprint));
+    assert.ok(!sentBody.includes(beyond.fingerprint));
+
+    assert.equal(result.analyses.get(first.fingerprint)?.source, "llm");
+    assert.equal(result.analyses.get(first.fingerprint)?.summary, "LLM summary for first finding.");
+    assert.equal(result.analyses.get(skipped.fingerprint)?.source, "cybershield-ai");
+    assert.equal(result.analyses.get(beyond.fingerprint)?.source, "cybershield-ai");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("backfills findings beyond aiMaxFindings when all limited findings hit cache", async () => {
+  const cached = createTarget("limit-cache-hit");
+  const beyond = createTarget("limit-cache-beyond");
+  db.saveCachedAnalysis(cached.fingerprint, "test-model", "1", {
+    source: "llm",
+    model: "test-model",
+    summary: "Cached LLM analysis.",
+    exploitability: 84,
+    exploitScenario: "Cached exploit.",
+    fixSuggestion: "Cached fix.",
+  });
+
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = (async () => {
+    fetchCalls++;
+    throw new Error("Fetch should not be called when all limited items hit cache");
+  }) as typeof fetch;
+
+  try {
+    const result = await llmAnalysisBatch(
+      { repo: "test/repo", pr: 6, title: "Cache hit plus beyond limit" },
+      [cached, beyond],
+      { ...testSettings, aiMaxFindings: 1 },
+    );
+
+    assert.equal(fetchCalls, 0);
+    assert.equal(result.analyses.get(cached.fingerprint)?.source, "llm");
+    assert.equal(result.analyses.get(beyond.fingerprint)?.source, "cybershield-ai");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("backfills both limited and beyond-limit findings when the LLM fails", async () => {
+  const within = createTarget("limit-error-within");
+  const beyond = createTarget("limit-error-beyond");
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = (async () => new Response("upstream error", { status: 500 })) as typeof fetch;
+
+  try {
+    const result = await llmAnalysisBatch(
+      { repo: "test/repo", pr: 7, title: "LLM failure with overflow" },
+      [within, beyond],
+      { ...testSettings, aiMaxFindings: 1 },
+    );
+
+    assert.ok(result.error);
+    assert.equal(result.analyses.get(within.fingerprint)?.source, "cybershield-ai");
+    assert.equal(result.analyses.get(beyond.fingerprint)?.source, "cybershield-ai");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

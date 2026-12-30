@@ -1,6 +1,6 @@
 /** Detection rule catalog with implementation guidance. */
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   BookOpenCheck,
@@ -27,7 +27,8 @@ import {
 
 export function RulesPage() {
   const rules = useApi(() => api.rules(), []);
-  const [query, setQuery] = useState('');
+  const [searchParams] = useSearchParams();
+  const [query, setQuery] = useState(() => searchParams.get('rule') ?? '');
   const [category, setCategory] = useState('all');
   const [severity, setSeverity] = useState<'all' | Severity>('all');
   const [selected, setSelected] = useState<RuleInfo | null>(null);

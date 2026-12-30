@@ -265,7 +265,8 @@ export async function llmAnalysisBatch(
   settings: AppSettings,
 ): Promise<AnalysisResult> {
   const start = Date.now();
-  const limited = targets.slice(0, Math.max(1, settings.aiMaxFindings));
+  const limit = Number.isFinite(settings.aiMaxFindings) ? Math.max(1, Math.floor(settings.aiMaxFindings)) : 1;
+  const limited = targets.slice(0, limit);
   const analyses = new Map<string, FindingAiAnalysis>();
   let cacheHits = 0;
   const misses: AnalysisTarget[] = [];

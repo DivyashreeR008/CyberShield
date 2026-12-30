@@ -6,7 +6,7 @@ import { Router } from 'express';
 import { raw } from 'express';
 import { db } from '../db';
 import { logger } from '../logger';
-import { parseEvent, verifySignature, type PrEventPayload } from '../github/webhook';
+import { parseEvent, shouldScanEditedPullRequest, verifySignature, type PrEventPayload } from '../github/webhook';
 import { runScan, isScanRunning } from '../pipeline';
 
 export const webhookRouter: Router = Router();
@@ -103,9 +103,11 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
     message: `${body.repository?.full_name ?? ''} #${body.pull_request?.number ?? ''}`,
   });
 
-  if (!SCAN_ACTIONS.has(body.action ?? '')) {
+  const action = body.action ?? '';
+  const isContentEdit = action === 'edited' && shouldScanEditedPullRequest(body.changes);
+  if (!SCAN_ACTIONS.has(action) && !isContentEdit) {
     markDelivery('ignored');
-    res.status(202).json({ ok: true, ignored: `action:${body.action}` });
+    res.status(202).json({ ok: true, ignored: `action:${action}` });
     return;
   }
   if (!settings.githubAutoScan) {

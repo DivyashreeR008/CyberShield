@@ -515,6 +515,129 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(db.recordWebhookDelivery({ deliveryId: 'new-1', event: 'pull_request', status: 'received' }), false);
   });
 
+  await t.test('edited pull_request webhooks re-scan only content edits and respect githubAutoScan', async () => {
+    const secret = 'integration-webhook-secret';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://api.github.com/')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    };
+    const waitForScans = async (targetPrId: string, expectedCount: number) => {
+      for (let i = 0; i < 50; i += 1) {
+        const counts = db.get<{ total: number; running: number }>(
+          "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running FROM scans WHERE pull_request_id = ?",
+          targetPrId,
+        );
+        if ((counts?.total ?? 0) >= expectedCount && (counts?.running ?? 0) === 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    await api('/api/settings', jsonBody({ githubWebhookSecret: secret, githubAutoScan: true }));
+    const sign = (payload: string): string =>
+      `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
+    const sendEdited = (delivery: string, changes?: Record<string, unknown>, title = 'Updated PR title') => {
+      const payload = JSON.stringify({
+        action: 'edited',
+        number: 42,
+        ...(changes !== undefined ? { changes } : {}),
+        repository: {
+          full_name: 'acme/edited-repo',
+          name: 'edited-repo',
+          owner: { login: 'acme' },
+          description: null,
+          default_branch: 'main',
+          private: false,
+          language: 'TypeScript',
+          html_url: 'https://github.com/acme/edited-repo',
+        },
+        pull_request: {
+          number: 42,
+          title,
+          state: 'open',
+          merged_at: null,
+          user: { login: 'octocat' },
+          head: { ref: 'feat/test', sha: '1111111' },
+          base: { ref: 'main', sha: '2222222' },
+          html_url: 'https://github.com/acme/edited-repo/pull/42',
+          created_at: '2026-12-30T00:00:00Z',
+          updated_at: '2026-12-30T01:00:00Z',
+          additions: 5,
+          deletions: 1,
+          changed_files: 1,
+        },
+      });
+      return api<{ ok?: boolean; ignored?: string; queued?: boolean; pullRequestId?: string }>(
+        '/api/webhooks/github',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-github-event': 'pull_request',
+            'x-github-delivery': delivery,
+            'x-hub-signature-256': sign(payload),
+          },
+          body: payload,
+        },
+      );
+    };
+    const deliveryStatus = (id: string) =>
+      db.get<{ status: string }>('SELECT status FROM webhook_deliveries WHERE delivery_id = ?', id)?.status;
+
+    try {
+      // Non-content edits (missing or empty changes) are ignored
+      const missingChanges = await sendEdited('edit-none-1');
+      assert.equal(missingChanges.res.status, 202);
+      assert.equal(missingChanges.body.ignored, 'action:edited');
+      assert.equal(deliveryStatus('edit-none-1'), 'ignored');
+
+      const emptyChanges = await sendEdited('edit-empty-1', {});
+      assert.equal(emptyChanges.res.status, 202);
+      assert.equal(emptyChanges.body.ignored, 'action:edited');
+      assert.equal(deliveryStatus('edit-empty-1'), 'ignored');
+
+      // Content edits queue a scan when githubAutoScan is enabled
+      const titleEdit = await sendEdited('edit-title-1', { title: { from: 'Old title' } }, 'New title');
+      assert.equal(titleEdit.res.status, 202);
+      assert.equal(titleEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-title-1'), 'queued');
+      const storedPr = db.get<{ title: string }>('SELECT title FROM pull_requests WHERE id = ?', titleEdit.body.pullRequestId!);
+      assert.equal(storedPr?.title, 'New title');
+
+      const bodyEdit = await sendEdited('edit-body-1', { body: { from: 'Old body' } });
+      assert.equal(bodyEdit.res.status, 202);
+      assert.equal(bodyEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-body-1'), 'queued');
+
+      const baseEdit = await sendEdited('edit-base-1', { base: { ref: { from: 'dev' } } });
+      assert.equal(baseEdit.res.status, 202);
+      assert.equal(baseEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-base-1'), 'queued');
+
+      const baseShaEdit = await sendEdited('edit-base-sha-1', { base: { sha: { from: '0000000' } } });
+      assert.equal(baseShaEdit.res.status, 202);
+      assert.equal(baseShaEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-base-sha-1'), 'queued');
+
+      await waitForScans(titleEdit.body.pullRequestId!, 4);
+
+      // Content edits respect githubAutoScan=false
+      await api('/api/settings', jsonBody({ githubAutoScan: false }));
+      const disabledEdit = await sendEdited('edit-disabled-1', { title: { from: 'Old' } });
+      assert.equal(disabledEdit.res.status, 202);
+      assert.equal(disabledEdit.body.ignored, 'auto-scan disabled');
+      assert.equal(deliveryStatus('edit-disabled-1'), 'ignored');
+    } finally {
+      globalThis.fetch = originalFetch;
+      await api('/api/settings', jsonBody({ githubAutoScan: false }));
+    }
+  });
+
   await t.test('unknown API routes return a JSON 404', async () => {
     const { res, body } = await api<{ error: string }>('/api/does-not-exist');
     assert.equal(res.status, 404);
