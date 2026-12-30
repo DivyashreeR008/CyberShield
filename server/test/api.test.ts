@@ -926,3 +926,79 @@ test('GET /api/activity supports offset pagination', async () => {
     }
   }
 });
+
+test('concurrent scans of one PR share a scan record', async () => {
+  const before = db.listScansForPr(prId).length;
+
+  const first = runScan(prId, { trigger: 'manual' });
+  const second = runScan(prId, { trigger: 'manual' });
+
+  assert.strictEqual(first, second, 'concurrent callers should share the promise');
+
+  const [a, b] = await Promise.all([first, second]);
+
+  assert.equal(a.scan.id, b.scan.id);
+  assert.equal(db.listScansForPr(prId).length, before + 1);
+  assert.equal(a.scan.status, 'completed');
+});
+
+test('different pull requests can scan independently', async () => {
+  const original = db.getPullRequest(prId);
+  assert.ok(original);
+
+  const other = db.upsertPullRequest({
+    ...original,
+    number: 999999,
+    title: 'Independent scan test',
+    url: 'https://github.com/acme/data-platform/pull/999999',
+  });
+
+  assert.notEqual(other.id, prId);
+
+  const beforeFirst = db.listScansForPr(prId).length;
+  const beforeSecond = db.listScansForPr(other.id).length;
+
+  const first = runScan(prId, { trigger: 'manual' });
+  const second = runScan(other.id, { trigger: 'manual' });
+
+  assert.notStrictEqual(first, second);
+
+  await Promise.resolve();
+
+  assert.equal(db.listScansForPr(prId).length, beforeFirst + 1);
+  assert.equal(db.listScansForPr(other.id).length, beforeSecond + 1);
+
+  const [a, b] = await Promise.all([first, second]);
+
+  assert.notEqual(a.scan.id, b.scan.id);
+  assert.equal(a.scan.status, 'completed');
+  assert.equal(b.scan.status, 'failed');
+
+  // Missing demo fixtures cause a failed scan, not a rejected promise.
+  // A subsequent scan must create a fresh record.
+  const retry = await runScan(other.id, { trigger: 'manual' });
+
+  assert.notEqual(retry.scan.id, b.scan.id);
+  assert.equal(db.listScansForPr(other.id).length, beforeSecond + 2);
+});
+
+test('failed scans release the concurrency guard', async () => {
+  const first = runScan('missing-pr-concurrency-test', {
+    trigger: 'manual',
+  });
+
+  const second = runScan('missing-pr-concurrency-test', {
+    trigger: 'manual',
+  });
+
+  assert.strictEqual(first, second);
+
+  await assert.rejects(first, /Pull request not found/);
+
+  const retry = runScan('missing-pr-concurrency-test', {
+    trigger: 'manual',
+  });
+
+  assert.notStrictEqual(retry, first);
+  await assert.rejects(retry, /Pull request not found/);
+});

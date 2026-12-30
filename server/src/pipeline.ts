@@ -139,7 +139,29 @@ async function buildGitHubFiles(
 }
 
 /** Run a full security scan for a stored pull request. */
-export async function runScan(pullRequestId: string, opts: RunScanOptions): Promise<ScanOutcome> {
+const inFlightScans = new Map<string, Promise<ScanOutcome>>();
+
+/**
+ * Deduplicate concurrent scans for the same pull request.
+ * Callers share the first scan's outcome, and completion or failure
+ * releases the entry so subsequent scans can start normally.
+ */
+export function runScan(pullRequestId: string, opts: RunScanOptions): Promise<ScanOutcome> {
+  const existing = inFlightScans.get(pullRequestId);
+  if (existing) return existing;
+
+  const pending = Promise.resolve()
+    .then(() => executeScan(pullRequestId, opts))
+    .finally(() => {
+      inFlightScans.delete(pullRequestId);
+    });
+
+  inFlightScans.set(pullRequestId, pending);
+
+  return pending;
+}
+
+async function executeScan(pullRequestId: string, opts: RunScanOptions): Promise<ScanOutcome> {
   const pr = db.getPullRequest(pullRequestId);
   if (!pr) throw new Error(`Pull request not found: ${pullRequestId}`);
   const repo = db.getRepositoryById(pr.repoId);
