@@ -322,6 +322,32 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(detail.body.scans.length, 2);
   });
 
+
+
+  await t.test('reopening a resolved finding clears resolvedAt and allows re-resolution', async () => {
+    // Resolve the finding manually.
+    const resolved = db.updateFindingStatus(findingId, 'resolved');
+    assert.ok(resolved?.resolvedAt);
+
+    // Rescan: the finding should reopen and its timestamp should clear.
+    const outcome = await runScan(prId, { trigger: 'manual' });
+    assert.equal(outcome.scan.status, 'completed');
+
+    const reopened = db.getFinding(findingId);
+    assert.ok(reopened);
+    assert.equal(reopened.status, 'open');
+    assert.equal(reopened.resolvedAt, null);
+
+    // Resolve it again: a new timestamp should be recorded.
+    const resolvedAgain = db.updateFindingStatus(findingId, 'resolved');
+    assert.ok(resolvedAgain?.resolvedAt);
+    assert.notEqual(resolvedAgain.resolvedAt, null);
+
+    // Restore the finding for later tests.
+    db.updateFindingStatus(findingId, 'open');
+  });
+
+
   await t.test('publishing a summary on a demo repository is simulated safely', async () => {
     const { res, body } = await api<{ posted: boolean; simulated: boolean; url: string | null; body: string }>(
       `/api/pulls/${prId}/comment`,
