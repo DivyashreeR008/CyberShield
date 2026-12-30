@@ -7,7 +7,7 @@ import { raw } from 'express';
 import { db } from '../db';
 import { logger } from '../logger';
 import { parseEvent, verifySignature, type PrEventPayload } from '../github/webhook';
-import { runScan } from '../pipeline';
+import { runScan, isScanRunning } from '../pipeline';
 
 export const webhookRouter: Router = Router();
 
@@ -150,6 +150,12 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
     updatedAt: pr.updated_at,
     mergedAt: pr.merged_at,
   });
+
+  if (isScanRunning(record.id)) {
+    markDelivery('ignored');
+    res.status(202).json({ ok: true, ignored: 'scan already running', pullRequestId: record.id });
+    return;
+  }
 
   // Acknowledge immediately; scan in the background.
   markDelivery('queued');

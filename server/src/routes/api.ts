@@ -6,7 +6,7 @@ import { parseRepoList } from '../config';
 import { db } from '../db';
 import { logger } from '../logger';
 import { GitHubClient, GitHubError } from '../github/client';
-import { runScan, buildCommentBody } from '../pipeline';
+import { runScan, buildCommentBody, ScanAlreadyRunningError } from '../pipeline';
 import { ALL_RULES, CATEGORY_LABELS } from '../rules';
 import { csvFilename, findingsToCsv } from '../utils/csv';
 import {
@@ -426,7 +426,16 @@ apiRouter.post(
       res.status(404).json({ error: 'Pull request not found' });
       return;
     }
-    const outcome = await runScan(pr.id, { trigger: 'manual' });
+    let outcome;
+    try {
+      outcome = await runScan(pr.id, { trigger: 'manual' });
+    } catch (err) {
+      if (err instanceof ScanAlreadyRunningError) {
+        res.status(409).json({ error: 'A scan is already running for this pull request' });
+        return;
+      }
+      throw err;
+    }
     if (outcome.scan.status === 'failed') {
       res.status(502).json({ error: outcome.scan.error ?? 'Scan failed', ...outcome });
       return;

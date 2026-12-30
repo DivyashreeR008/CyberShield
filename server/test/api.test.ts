@@ -18,6 +18,7 @@ let server!: Server;
 let base = '';
 let db!: (typeof import('../src/db'))['db'];
 let runScan!: (typeof import('../src/pipeline'))['runScan'];
+let ScanAlreadyRunningError!: (typeof import('../src/pipeline'))['ScanAlreadyRunningError'];
 let createApp!: (typeof import('../src/app'))['createApp'];
 let prId = '';
 let findingId = '';
@@ -57,7 +58,7 @@ before(async () => {
 
   ({ createApp } = await import('../src/app.js'));
   ({ db } = await import('../src/db.js'));
-  ({ runScan } = await import('../src/pipeline.js'));
+  ({ runScan, ScanAlreadyRunningError } = await import('../src/pipeline.js'));
   const { DEMO_REPOS } = await import('../src/seed/fixtures.js');
 
   const repoFixture = DEMO_REPOS.find((r) => r.fullName === 'acme/data-platform');
@@ -320,6 +321,23 @@ test('CyberShield API and scan pipeline', async (t) => {
 
     const detail = await api<{ scans: unknown[] }>(`/api/pulls/${prId}`);
     assert.equal(detail.body.scans.length, 2);
+  });
+
+  await t.test('overlapping scans of one pull request are refused', async () => {
+    const first = runScan(prId, { trigger: 'manual' });
+    const second = runScan(prId, { trigger: 'manual' });
+    const [firstResult, secondResult] = await Promise.allSettled([first, second]);
+    assert.equal(firstResult.status, 'fulfilled');
+    assert.equal(secondResult.status, 'rejected');
+    assert.ok(
+      secondResult.status === 'rejected' && secondResult.reason instanceof ScanAlreadyRunningError,
+    );
+
+    const sequential = await api<{ scan: { status: string } }>(`/api/pulls/${prId}/scan`, {
+      method: 'POST',
+    });
+    assert.equal(sequential.res.status, 200);
+    assert.equal(sequential.body.scan.status, 'completed');
   });
 
   await t.test('publishing a summary on a demo repository is simulated safely', async () => {
