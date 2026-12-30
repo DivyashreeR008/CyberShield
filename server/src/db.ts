@@ -26,6 +26,13 @@ import {
 } from './types';
 import { newId } from './utils/hash';
 
+function formatLocalDate(d: Date): string {
+  const year = String(d.getFullYear()).padStart(4, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
 export const emptyCounts = (): ScanCounts => ({
   critical: 0,
   high: 0,
@@ -1363,35 +1370,48 @@ class CyberShieldDb {
 
   trend(days = 30): TrendPoint[] {
     const points: TrendPoint[] = [];
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - (days - 1));
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1));
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
     const byDate = new Map<string, TrendPoint>();
     for (let i = 0; i < days; i++) {
-      const d = new Date(start.getTime() + i * 86400_000);
-      const date = d.toISOString().slice(0, 10);
+      const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+      const date = formatLocalDate(d);
       const point: TrendPoint = { date, scans: 0, total: 0, counts: emptyCounts() };
       byDate.set(date, point);
       points.push(point);
     }
-    for (const r of this.all<{ day: string; n: number }>(
-      `SELECT substr(started_at, 1, 10) AS day, COUNT(*) AS n FROM scans
-       WHERE status = 'completed' AND started_at >= ? GROUP BY day`,
-      start.toISOString(),
+    const startMs = start.getTime();
+    const endMs = end.getTime();
+    // Widen SQL bound by ±1 day so non-UTC offset strings aren't clipped before exact local filtering.
+    const startIso = new Date(startMs - 86400_000).toISOString();
+    const endIso = new Date(endMs + 86400_000).toISOString();
+    const bucketLocalDay = (iso: unknown): TrendPoint | undefined => {
+      const parsed = new Date(String(iso));
+      const ms = parsed.getTime();
+      if (Number.isNaN(ms) || ms < startMs || ms >= endMs) return undefined;
+      return byDate.get(formatLocalDate(parsed));
+    };
+    for (const r of this.all<{ started_at: string }>(
+      `SELECT started_at FROM scans
+       WHERE status = 'completed' AND started_at >= ? AND started_at < ?`,
+      startIso,
+      endIso,
     )) {
-      const p = byDate.get(String(r.day).slice(0, 10));
-      if (p) p.scans = Number(r.n);
+      const p = bucketLocalDay(r.started_at);
+      if (p) p.scans += 1;
     }
-    for (const r of this.all<{ day: string; severity: string; n: number }>(
-      `SELECT substr(first_seen_at, 1, 10) AS day, severity, COUNT(*) AS n FROM findings
-       WHERE first_seen_at >= ? AND status != 'false_positive' GROUP BY day, severity`,
-      start.toISOString(),
+    for (const r of this.all<{ first_seen_at: string; severity: string }>(
+      `SELECT first_seen_at, severity FROM findings
+       WHERE first_seen_at >= ? AND first_seen_at < ? AND status != 'false_positive'`,
+      startIso,
+      endIso,
     )) {
-      const p = byDate.get(String(r.day).slice(0, 10));
+      const p = bucketLocalDay(r.first_seen_at);
       if (p && (SEVERITIES as readonly string[]).includes(r.severity)) {
         const sev = r.severity as Severity;
-        p.counts[sev] += Number(r.n);
-        p.total += Number(r.n);
+        p.counts[sev] += 1;
+        p.total += 1;
       }
     }
     return points;
