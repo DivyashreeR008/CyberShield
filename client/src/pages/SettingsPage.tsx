@@ -21,8 +21,8 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApi, useToast } from '../lib/hooks';
-import { SEVERITY_META, SEVERITY_ORDER } from '../lib/format';
-import type { SettingsInfo } from '../lib/types';
+import { SEVERITY_META, SEVERITY_ORDER, timeAgo } from '../lib/format';
+import type { SettingsInfo, WebhookDelivery } from '../lib/types';
 import {
   CopyButton,
   ErrorPanel,
@@ -103,6 +103,102 @@ function formatUptime(seconds?: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+}
+
+const DELIVERY_STATUS_META: Record<string, { label: string; chip: string }> = {
+  received: { label: 'Received', chip: 'border-amber-400/25 bg-amber-500/[0.08] text-amber-300' },
+  queued: { label: 'Queued', chip: 'border-cyan-400/25 bg-cyan-500/[0.08] text-cyan-300' },
+  ignored: { label: 'Ignored', chip: 'border-white/10 bg-white/[0.03] text-slate-400' },
+  invalid: { label: 'Invalid', chip: 'border-rose-400/25 bg-rose-500/[0.08] text-rose-300' },
+};
+
+function deliveryStatus(status: string): { label: string; chip: string } {
+  return (
+    DELIVERY_STATUS_META[status] ?? {
+      label: status.charAt(0).toUpperCase() + status.slice(1),
+      chip: 'border-white/10 bg-white/[0.03] text-slate-400',
+    }
+  );
+}
+
+function DeliveryRow({ delivery }: { delivery: WebhookDelivery }) {
+  const status = deliveryStatus(delivery.status);
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+      <span className="min-w-0 font-mono text-[11px] text-slate-200">
+        {delivery.event}
+        {delivery.action ? <span className="text-slate-500"> · {delivery.action}</span> : null}
+      </span>
+      <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
+        {delivery.repository ?? 'Unknown repository'}
+      </span>
+      <span className="ml-auto flex items-center gap-2">
+        <span className="text-[10px] text-slate-500" title={delivery.receivedAt}>
+          {timeAgo(delivery.receivedAt)}
+        </span>
+        <span className={`chip ${status.chip}`}>{status.label}</span>
+      </span>
+    </li>
+  );
+}
+
+/**
+ * Recent GitHub webhook deliveries (metadata only). Loads once when the
+ * settings page opens and again on demand — deliberately no polling.
+ */
+export function WebhookDeliveriesPanel() {
+  const deliveries = useApi(() => api.webhookDeliveries(), []);
+  const items = deliveries.data?.items ?? [];
+
+  return (
+    <div className="rounded-lg border border-white/[0.06] bg-white/[0.02] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          <Webhook className="h-3 w-3" /> Recent webhook deliveries
+        </p>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={deliveries.refetch}
+          disabled={deliveries.loading}
+          aria-label="Reload webhook deliveries"
+        >
+          {deliveries.loading ? (
+            <Spinner className="h-3.5 w-3.5" />
+          ) : (
+            <RefreshCw className="h-3.5 w-3.5" />
+          )}
+          Reload
+        </button>
+      </div>
+
+      {deliveries.loading && !deliveries.data ? (
+        <p className="mt-2 flex items-center gap-2 text-[11px] text-slate-500">
+          <Spinner className="h-3.5 w-3.5" /> Loading recent deliveries…
+        </p>
+      ) : deliveries.error && !deliveries.data ? (
+        <p role="alert" className="mt-2 text-[11px] leading-relaxed text-rose-300/90">
+          Could not load webhook deliveries: {deliveries.error}
+        </p>
+      ) : items.length === 0 ? (
+        <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+          No webhook deliveries yet. Deliveries will appear here once GitHub sends events to the
+          endpoint above.
+        </p>
+      ) : (
+        <ul className="mt-1 divide-y divide-white/[0.04]">
+          {items.map((delivery) => (
+            <DeliveryRow key={delivery.deliveryId} delivery={delivery} />
+          ))}
+        </ul>
+      )}
+      {deliveries.error && deliveries.data ? (
+        <p role="alert" className="mt-2 text-[11px] text-rose-300/90">
+          Reload failed: {deliveries.error}
+        </p>
+      ) : null}
+    </div>
+  );
 }
 
 export function SettingsPage() {
@@ -350,6 +446,8 @@ export function SettingsPage() {
                   </p>
                 )}
               </div>
+
+              <WebhookDeliveriesPanel />
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.06] pt-4">
                 <div className="min-w-0">

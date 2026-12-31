@@ -139,7 +139,32 @@ async function buildGitHubFiles(
 }
 
 /** Run a full security scan for a stored pull request. */
+export class ScanAlreadyRunningError extends Error {
+  constructor(pullRequestId: string) {
+    super(`A scan is already running for pull request ${pullRequestId}`);
+    this.name = 'ScanAlreadyRunningError';
+  }
+}
+
+const runningScans = new Set<string>();
+
+export function isScanRunning(pullRequestId: string): boolean {
+  return runningScans.has(pullRequestId);
+}
+
 export async function runScan(pullRequestId: string, opts: RunScanOptions): Promise<ScanOutcome> {
+  if (runningScans.has(pullRequestId)) {
+    throw new ScanAlreadyRunningError(pullRequestId);
+  }
+  runningScans.add(pullRequestId);
+  try {
+    return await runScanInternal(pullRequestId, opts);
+  } finally {
+    runningScans.delete(pullRequestId);
+  }
+}
+
+async function runScanInternal(pullRequestId: string, opts: RunScanOptions): Promise<ScanOutcome> {
   const pr = db.getPullRequest(pullRequestId);
   if (!pr) throw new Error(`Pull request not found: ${pullRequestId}`);
   const repo = db.getRepositoryById(pr.repoId);

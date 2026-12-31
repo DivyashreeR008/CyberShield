@@ -12,6 +12,7 @@ import {
   type Severity,
   type SnippetLine,
   type TaintState,
+  SEVERITIES,
   SEVERITY_RANK,
 } from '../types';
 import { rulesForFile } from '../rules';
@@ -293,7 +294,7 @@ function analyzeTaint(lines: string[], windowText: string, taintedIds: Set<strin
   if (direct && DIRECT_SOURCE.test(windowText)) {
     return { state: 'confirmed', source: direct[1] };
   }
-  const idents = windowText.match(/\b[A-Za-z_$][\w$]*\b/g) ?? [];
+  const idents = windowText.match(/[A-Za-z_$][\w$]*/g) ?? [];
   for (const id of idents) {
     if (taintedIds.has(id)) return { state: 'confirmed', source: id };
   }
@@ -345,12 +346,18 @@ function taintSentence(taint: TaintInfo): string {
 }
 
 function severityMeets(severity: Severity, min: Severity): boolean {
-  return SEVERITY_RANK[severity] >= SEVERITY_RANK[min];
+  const minRank = (SEVERITIES as readonly string[]).includes(min)
+    ? SEVERITY_RANK[min]
+    : SEVERITY_RANK.info;
+  return SEVERITY_RANK[severity] >= minRank;
 }
 
 /** Scan a single file against the rule catalog. */
 export function scanFile(file: FileScanInput, opts: ScanOptions = {}): RawFinding[] {
-  const min = opts.minSeverity ?? 'info';
+  const min: Severity =
+    opts.minSeverity && (SEVERITIES as readonly string[]).includes(opts.minSeverity)
+      ? opts.minSeverity
+      : 'info';
   const lines = file.content.split(/\r?\n/);
   const changed = new Set(file.changedLines);
   const rules = rulesForFile(file.path);

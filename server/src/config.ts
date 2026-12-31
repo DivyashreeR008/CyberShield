@@ -6,7 +6,9 @@
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { logger } from './logger';
 import { resolveCorsOrigins } from './security';
+import { SEVERITIES, type Severity } from './types';
 
 const ROOT = findProjectRoot(__dirname);
 
@@ -91,6 +93,31 @@ export function parseRepoList(input: unknown): { repos: string[]; invalid: strin
   return { repos, invalid };
 }
 
+/**
+ * Parse and validate `MIN_SEVERITY` against `SEVERITIES`, normalizing case and
+ * whitespace. Invalid values fall back to `'info'` and report `rejected`.
+ */
+export function parseMinSeverity(value: string): { value: Severity; rejected?: string } {
+  const normalized = value.trim().toLowerCase();
+  if ((SEVERITIES as readonly string[]).includes(normalized)) {
+    return { value: normalized as Severity };
+  }
+  return { value: 'info', rejected: value };
+}
+
+/**
+ * Resolve `MIN_SEVERITY` and log a warning via `logger.warn` when rejected.
+ */
+export function resolveMinSeverity(value: string): Severity {
+  const parsed = parseMinSeverity(value);
+  if (parsed.rejected !== undefined) {
+    logger.warn('invalid MIN_SEVERITY value; falling back to info', {
+      value: parsed.rejected,
+    });
+  }
+  return parsed.value;
+}
+
 export interface ServerConfig {
   root: string;
   port: number;
@@ -110,7 +137,7 @@ export interface ServerConfig {
   aiApiKey: string;
   aiModel: string;
   aiMaxFindings: number;
-  minSeverity: 'critical' | 'high' | 'medium' | 'low' | 'info';
+  minSeverity: Severity;
   maxFilesPerScan: number;
   clientDist: string;
 }
@@ -145,7 +172,7 @@ export const config: ServerConfig = {
   aiApiKey: str('AI_API_KEY'),
   aiModel: str('AI_MODEL', 'gpt-4o-mini'),
   aiMaxFindings: int('AI_MAX_FINDINGS', 25),
-  minSeverity: str('MIN_SEVERITY', 'info') as ServerConfig['minSeverity'],
+  minSeverity: resolveMinSeverity(str('MIN_SEVERITY', 'info')),
   maxFilesPerScan: int('MAX_FILES_PER_SCAN', 300),
   clientDist: path.join(ROOT, 'client', 'dist'),
 };

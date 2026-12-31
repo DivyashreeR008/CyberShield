@@ -36,6 +36,11 @@ export function parseEvent(headers: Record<string, string | string[] | undefined
 export interface PrEventPayload {
   action: string;
   number: number;
+  changes?: {
+    title?: { from?: string };
+    body?: { from?: string };
+    base?: { ref?: { from?: string }; sha?: { from?: string } };
+  };
   pull_request?: {
     number: number;
     title: string;
@@ -61,4 +66,14 @@ export interface PrEventPayload {
     language: string | null;
     html_url: string;
   };
+}
+
+/**
+ * Whether a `pull_request` `edited` event modified content that warrants a
+ * re-scan (title, body, or base branch/sha). Non-content edits or missing
+ * change metadata return false so duplicates are avoided.
+ */
+export function shouldScanEditedPullRequest(changes?: PrEventPayload['changes']): boolean {
+  if (!changes || typeof changes !== 'object') return false;
+  return Boolean(changes.title || changes.body || changes.base?.ref || changes.base?.sha);
 }

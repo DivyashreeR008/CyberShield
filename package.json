@@ -16,6 +16,8 @@
     "start": "npm run start --workspace server",
     "seed": "npm run seed --workspace server --",
     "seed:prod": "node server/dist/src/seed/demo.js",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs",
     "test": "npm test --workspace server",
     "test:client": "npm test --workspace client",
     "typecheck": "npm run typecheck --workspace server && npm run typecheck --workspace client",

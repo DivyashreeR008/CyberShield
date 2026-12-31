@@ -15,6 +15,7 @@ import type {
   Severity,
   StatsOverview,
   TrendPoint,
+  WebhookDelivery,
 } from './types';
 
 export class ApiError extends Error {
@@ -141,6 +142,9 @@ export const api = {
     }),
 
   rules: () => request<{ categories: Array<{ id: string; label: string }>; items: RuleInfo[] }>('/rules'),
+
+  webhookDeliveries: (limit = 25) =>
+    request<{ items: WebhookDelivery[] }>(`/webhooks/deliveries${qs({ limit })}`),
 
   settings: () => request<SettingsInfo>('/settings'),
   saveSettings: (patch: Record<string, unknown>) =>

@@ -55,6 +55,71 @@ export interface GhPullFile {
 
 const API_VERSION = '2022-11-28';
 
+/** Longest rate-limit wait we will sit through for a single automatic retry. */
+const MAX_RETRY_WAIT_SECONDS = 5;
+
+type RateLimitKind = 'primary' | 'secondary';
+
+interface RateLimit {
+  kind: RateLimitKind;
+  /** Seconds to wait before retrying, when GitHub told us. */
+  waitSeconds?: number;
+}
+
+/** Parse a Retry-After header: delta-seconds, or an HTTP date. */
+function parseRetryAfter(value: string | null, nowMs: number): number | undefined {
+  if (!value?.trim()) return undefined;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.ceil(seconds));
+  const dateMs = Date.parse(value);
+  if (Number.isFinite(dateMs)) return Math.max(0, Math.ceil((dateMs - nowMs) / 1000));
+  return undefined;
+}
+
+/**
+ * Classify a 403/429 as a primary rate limit (quota exhausted), a secondary
+ * rate limit (abuse/concurrency throttle), or neither (a plain 403, e.g. a
+ * permission problem). Returns undefined for the plain case.
+ */
+function classifyRateLimit(response: Response, apiMessage: string, nowMs: number): RateLimit | undefined {
+  if (response.status !== 403 && response.status !== 429) return undefined;
+
+  const retryAfter = parseRetryAfter(response.headers.get('retry-after'), nowMs);
+
+  if (response.headers.get('x-ratelimit-remaining') === '0') {
+    let waitSeconds = retryAfter;
+    if (waitSeconds === undefined) {
+      const reset = Number(response.headers.get('x-ratelimit-reset'));
+      if (Number.isFinite(reset) && reset > 0) {
+        waitSeconds = Math.max(0, Math.ceil(reset - nowMs / 1000));
+      }
+    }
+    return { kind: 'primary', waitSeconds };
+  }
+
+  const secondaryWording = /secondary rate limit|abuse detection/i.test(apiMessage);
+  if (retryAfter !== undefined || secondaryWording || response.status === 429) {
+    return { kind: 'secondary', waitSeconds: retryAfter };
+  }
+
+  return undefined;
+}
+
+function rateLimitHint(limit: RateLimit): string {
+  if (limit.kind === 'primary') {
+    return limit.waitSeconds !== undefined
+      ? `GitHub API rate limit exhausted — retry after ${limit.waitSeconds} seconds. Authenticate with a token to raise the limit.`
+      : 'GitHub API rate limit exhausted — it resets within an hour. Authenticate with a token to raise the limit.';
+  }
+  return limit.waitSeconds !== undefined
+    ? `GitHub API secondary rate limit hit — retry after ${limit.waitSeconds} seconds.`
+    : 'GitHub API secondary rate limit hit — wait at least a minute before retrying.';
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 export class GitHubClient {
   constructor(
     private readonly token: string | undefined,
@@ -65,7 +130,7 @@ export class GitHubClient {
     return Boolean(this.token && this.token.length > 10);
   }
 
-  private async request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  private async request<T>(path: string, init: RequestInit = {}, retried = false): Promise<T> {
     const headers: Record<string, string> = {
       accept: 'application/vnd.github+json',
       'x-github-api-version': API_VERSION,
@@ -87,17 +152,32 @@ export class GitHubClient {
 
     if (!response.ok) {
       const body = (await response.text().catch(() => '')).slice(0, 500);
-      let hint: string | undefined;
-      if (response.status === 401) hint = 'The GitHub token is missing, expired or lacks the required scopes.';
-      else if (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')
-        hint = 'GitHub API rate limit exhausted — it resets within an hour. Authenticate with a token to raise the limit.';
-      else if (response.status === 404) hint = 'Repository or pull request not found (private repos need a token with repo scope).';
       let apiMessage = '';
       try {
         apiMessage = (JSON.parse(body) as { message?: string }).message ?? '';
       } catch {
         /* non-JSON error body */
       }
+
+      const rateLimit = classifyRateLimit(response, apiMessage, Date.now());
+      const method = (init.method ?? 'GET').toUpperCase();
+      if (
+        rateLimit &&
+        !retried &&
+        method === 'GET' &&
+        rateLimit.waitSeconds !== undefined &&
+        rateLimit.waitSeconds <= MAX_RETRY_WAIT_SECONDS
+      ) {
+        // Idempotent read with a short, explicit wait: sit it out and try
+        // once more. Writes (postPullComment) are never replayed.
+        await sleep(rateLimit.waitSeconds * 1000);
+        return this.request<T>(path, init, true);
+      }
+
+      let hint: string | undefined;
+      if (response.status === 401) hint = 'The GitHub token is missing, expired or lacks the required scopes.';
+      else if (rateLimit) hint = rateLimitHint(rateLimit);
+      else if (response.status === 404) hint = 'Repository or pull request not found (private repos need a token with repo scope).';
       throw new GitHubError(`GitHub API ${response.status}: ${apiMessage || body || response.statusText}`, response.status, hint);
     }
     return (await response.json()) as T;

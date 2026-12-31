@@ -18,6 +18,7 @@ let server!: Server;
 let base = '';
 let db!: (typeof import('../src/db'))['db'];
 let runScan!: (typeof import('../src/pipeline'))['runScan'];
+let ScanAlreadyRunningError!: (typeof import('../src/pipeline'))['ScanAlreadyRunningError'];
 let createApp!: (typeof import('../src/app'))['createApp'];
 let prId = '';
 let findingId = '';
@@ -57,7 +58,7 @@ before(async () => {
 
   ({ createApp } = await import('../src/app.js'));
   ({ db } = await import('../src/db.js'));
-  ({ runScan } = await import('../src/pipeline.js'));
+  ({ runScan, ScanAlreadyRunningError } = await import('../src/pipeline.js'));
   const { DEMO_REPOS } = await import('../src/seed/fixtures.js');
 
   const repoFixture = DEMO_REPOS.find((r) => r.fullName === 'acme/data-platform');
@@ -348,6 +349,23 @@ test('CyberShield API and scan pipeline', async (t) => {
   });
 
 
+  await t.test('overlapping scans of one pull request are refused', async () => {
+    const first = runScan(prId, { trigger: 'manual' });
+    const second = runScan(prId, { trigger: 'manual' });
+    const [firstResult, secondResult] = await Promise.allSettled([first, second]);
+    assert.equal(firstResult.status, 'fulfilled');
+    assert.equal(secondResult.status, 'rejected');
+    assert.ok(
+      secondResult.status === 'rejected' && secondResult.reason instanceof ScanAlreadyRunningError,
+    );
+
+    const sequential = await api<{ scan: { status: string } }>(`/api/pulls/${prId}/scan`, {
+      method: 'POST',
+    });
+    assert.equal(sequential.res.status, 200);
+    assert.equal(sequential.body.scan.status, 'completed');
+  });
+
   await t.test('publishing a summary on a demo repository is simulated safely', async () => {
     const { res, body } = await api<{ posted: boolean; simulated: boolean; url: string | null; body: string }>(
       `/api/pulls/${prId}/comment`,
@@ -521,6 +539,218 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(db.recordWebhookDelivery({ deliveryId: 'new-1', event: 'pull_request', status: 'received' }), true);
     assert.equal(db.get('SELECT 1 FROM webhook_deliveries WHERE delivery_id = ?', 'old-1'), undefined);
     assert.equal(db.recordWebhookDelivery({ deliveryId: 'new-1', event: 'pull_request', status: 'received' }), false);
+  });
+
+  await t.test('recent webhook deliveries endpoint returns metadata newest first with a clamped limit', async () => {
+    interface DeliveryItem {
+      deliveryId: string;
+      event: string;
+      action: string | null;
+      repository: string | null;
+      receivedAt: string;
+      status: string;
+    }
+    const list = (query = '') => api<{ items: DeliveryItem[] }>(`/api/webhooks/deliveries${query}`);
+
+    // Record three deliveries, then pin received_at so the order is exact.
+    const base = Date.now();
+    const seed = [
+      { deliveryId: 'list-oldest', action: 'opened', repository: 'acme/web', status: 'queued', at: base + 10_000 },
+      { deliveryId: 'list-middle', action: 'synchronize', repository: 'acme/api', status: 'ignored', at: base + 20_000 },
+      { deliveryId: 'list-newest', action: null, repository: null, status: 'received', at: base + 30_000 },
+    ];
+    for (const row of seed) {
+      assert.equal(
+        db.recordWebhookDelivery({
+          deliveryId: row.deliveryId,
+          event: 'pull_request',
+          action: row.action,
+          repository: row.repository,
+          status: row.status,
+        }),
+        true,
+      );
+      db.run(
+        'UPDATE webhook_deliveries SET received_at = ? WHERE delivery_id = ?',
+        new Date(row.at).toISOString(),
+        row.deliveryId,
+      );
+    }
+
+    const { res, body } = await list();
+    assert.equal(res.status, 200);
+    assert.deepEqual(
+      body.items.slice(0, 3).map((item) => item.deliveryId),
+      ['list-newest', 'list-middle', 'list-oldest'],
+      'deliveries must be newest first',
+    );
+    assert.deepEqual(body.items[0], {
+      deliveryId: 'list-newest',
+      event: 'pull_request',
+      action: null,
+      repository: null,
+      receivedAt: new Date(base + 30_000).toISOString(),
+      status: 'received',
+    });
+    assert.equal(body.items[1].repository, 'acme/api');
+    assert.equal(body.items[2].action, 'opened');
+
+    // Metadata only: no headers, signatures, secrets or payload fields leak.
+    for (const item of body.items) {
+      assert.deepEqual(Object.keys(item).sort(), [
+        'action',
+        'deliveryId',
+        'event',
+        'receivedAt',
+        'repository',
+        'status',
+      ]);
+    }
+    const serialized = JSON.stringify(body);
+    for (const forbidden of ['signature', 'payload', 'headers', 'secret', 'x-hub']) {
+      assert.ok(!serialized.toLowerCase().includes(forbidden), `response must not contain ${forbidden}`);
+    }
+
+    // The limit is honoured and clamped to 1–100; junk falls back to 25.
+    for (let i = 0; i < 105; i += 1) {
+      db.run(
+        `INSERT INTO webhook_deliveries (delivery_id, event, action, repository, received_at, status)
+         VALUES (?, 'pull_request', 'opened', 'acme/web', ?, 'queued')`,
+        `list-bulk-${i}`,
+        new Date(base + 40_000 + i * 1000).toISOString(),
+      );
+    }
+    assert.equal((await list('?limit=2')).body.items.length, 2);
+    assert.equal((await list('?limit=2')).body.items[0].deliveryId, 'list-bulk-104');
+    assert.equal((await list('?limit=0')).body.items.length, 1, 'limit clamps up to 1');
+    assert.equal((await list('?limit=-5')).body.items.length, 1, 'negative limit clamps up to 1');
+    assert.equal((await list('?limit=9999')).body.items.length, 100, 'limit clamps down to 100');
+    assert.equal((await list('?limit=abc')).body.items.length, 25, 'invalid limit defaults to 25');
+    assert.equal((await list()).body.items.length, 25, 'default limit is 25');
+    assert.equal(db.listWebhookDeliveries(1000).length, 100, 'db helper caps at 100');
+  });
+
+  await t.test('edited pull_request webhooks re-scan only content edits and respect githubAutoScan', async () => {
+    const secret = 'integration-webhook-secret';
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith('https://api.github.com/')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return originalFetch(input, init);
+    };
+    const waitForScans = async (targetPrId: string, expectedCount: number) => {
+      for (let i = 0; i < 50; i += 1) {
+        const counts = db.get<{ total: number; running: number }>(
+          "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END) AS running FROM scans WHERE pull_request_id = ?",
+          targetPrId,
+        );
+        if ((counts?.total ?? 0) >= expectedCount && (counts?.running ?? 0) === 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    };
+    await api('/api/settings', jsonBody({ githubWebhookSecret: secret, githubAutoScan: true }));
+    const sign = (payload: string): string =>
+      `sha256=${createHmac('sha256', secret).update(payload).digest('hex')}`;
+    const sendEdited = (delivery: string, changes?: Record<string, unknown>, title = 'Updated PR title') => {
+      const payload = JSON.stringify({
+        action: 'edited',
+        number: 42,
+        ...(changes !== undefined ? { changes } : {}),
+        repository: {
+          full_name: 'acme/edited-repo',
+          name: 'edited-repo',
+          owner: { login: 'acme' },
+          description: null,
+          default_branch: 'main',
+          private: false,
+          language: 'TypeScript',
+          html_url: 'https://github.com/acme/edited-repo',
+        },
+        pull_request: {
+          number: 42,
+          title,
+          state: 'open',
+          merged_at: null,
+          user: { login: 'octocat' },
+          head: { ref: 'feat/test', sha: '1111111' },
+          base: { ref: 'main', sha: '2222222' },
+          html_url: 'https://github.com/acme/edited-repo/pull/42',
+          created_at: '2026-12-30T00:00:00Z',
+          updated_at: '2026-12-30T01:00:00Z',
+          additions: 5,
+          deletions: 1,
+          changed_files: 1,
+        },
+      });
+      return api<{ ok?: boolean; ignored?: string; queued?: boolean; pullRequestId?: string }>(
+        '/api/webhooks/github',
+        {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-github-event': 'pull_request',
+            'x-github-delivery': delivery,
+            'x-hub-signature-256': sign(payload),
+          },
+          body: payload,
+        },
+      );
+    };
+    const deliveryStatus = (id: string) =>
+      db.get<{ status: string }>('SELECT status FROM webhook_deliveries WHERE delivery_id = ?', id)?.status;
+
+    try {
+      // Non-content edits (missing or empty changes) are ignored
+      const missingChanges = await sendEdited('edit-none-1');
+      assert.equal(missingChanges.res.status, 202);
+      assert.equal(missingChanges.body.ignored, 'action:edited');
+      assert.equal(deliveryStatus('edit-none-1'), 'ignored');
+
+      const emptyChanges = await sendEdited('edit-empty-1', {});
+      assert.equal(emptyChanges.res.status, 202);
+      assert.equal(emptyChanges.body.ignored, 'action:edited');
+      assert.equal(deliveryStatus('edit-empty-1'), 'ignored');
+
+      // Content edits queue a scan when githubAutoScan is enabled
+      const titleEdit = await sendEdited('edit-title-1', { title: { from: 'Old title' } }, 'New title');
+      assert.equal(titleEdit.res.status, 202);
+      assert.equal(titleEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-title-1'), 'queued');
+      const storedPr = db.get<{ title: string }>('SELECT title FROM pull_requests WHERE id = ?', titleEdit.body.pullRequestId!);
+      assert.equal(storedPr?.title, 'New title');
+
+      const bodyEdit = await sendEdited('edit-body-1', { body: { from: 'Old body' } });
+      assert.equal(bodyEdit.res.status, 202);
+      assert.equal(bodyEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-body-1'), 'queued');
+
+      const baseEdit = await sendEdited('edit-base-1', { base: { ref: { from: 'dev' } } });
+      assert.equal(baseEdit.res.status, 202);
+      assert.equal(baseEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-base-1'), 'queued');
+
+      const baseShaEdit = await sendEdited('edit-base-sha-1', { base: { sha: { from: '0000000' } } });
+      assert.equal(baseShaEdit.res.status, 202);
+      assert.equal(baseShaEdit.body.queued, true);
+      assert.equal(deliveryStatus('edit-base-sha-1'), 'queued');
+
+      await waitForScans(titleEdit.body.pullRequestId!, 4);
+
+      // Content edits respect githubAutoScan=false
+      await api('/api/settings', jsonBody({ githubAutoScan: false }));
+      const disabledEdit = await sendEdited('edit-disabled-1', { title: { from: 'Old' } });
+      assert.equal(disabledEdit.res.status, 202);
+      assert.equal(disabledEdit.body.ignored, 'auto-scan disabled');
+      assert.equal(deliveryStatus('edit-disabled-1'), 'ignored');
+    } finally {
+      globalThis.fetch = originalFetch;
+      await api('/api/settings', jsonBody({ githubAutoScan: false }));
+    }
   });
 
   await t.test('unknown API routes return a JSON 404', async () => {

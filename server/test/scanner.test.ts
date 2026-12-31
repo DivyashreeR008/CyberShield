@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scanFile, scanFiles } from '../src/engine/scanner';
-import type { FileScanInput } from '../src/types';
+import type { FileScanInput, Severity } from '../src/types';
 
 const SQLI_FILE: FileScanInput = {
   path: 'src/users.ts',
@@ -484,4 +484,10 @@ test('tracks leading-operator multi-line concatenation', () => {
   const sqli = findings.find((f) => f.rule.id === 'CS2001');
   assert.ok(sqli, 'expected CS2001 finding');
   assert.equal(sqli.taint, 'confirmed');
+});
+
+test('scanFile falls back to info when minSeverity is invalid instead of dropping findings', () => {
+  const findings = scanFile(SQLI_FILE, { minSeverity: 'bogus' as Severity });
+  const sqli = findings.find((f) => f.rule.id === 'CS2001');
+  assert.ok(sqli, 'expected CS2001 finding when minSeverity falls back to info');
 });

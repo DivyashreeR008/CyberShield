@@ -250,6 +250,16 @@ export interface SettingsInfo {
   demoRepos: number;
 }
 
+/** Metadata for one recorded GitHub webhook delivery (no headers or payload). */
+export interface WebhookDelivery {
+  deliveryId: string;
+  event: string;
+  action: string | null;
+  repository: string | null;
+  receivedAt: string;
+  status: string;
+}
+
 export interface PullDetail {
   pullRequest: PullRequest;
   scan: Scan | null;

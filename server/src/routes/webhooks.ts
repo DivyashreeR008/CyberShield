@@ -6,12 +6,26 @@ import { Router } from 'express';
 import { raw } from 'express';
 import { db } from '../db';
 import { logger } from '../logger';
-import { parseEvent, verifySignature, type PrEventPayload } from '../github/webhook';
-import { runScan } from '../pipeline';
+import { parseEvent, shouldScanEditedPullRequest, verifySignature, type PrEventPayload } from '../github/webhook';
+import { runScan, isScanRunning } from '../pipeline';
 
 export const webhookRouter: Router = Router();
 
 const SCAN_ACTIONS = new Set(['opened', 'synchronize', 'reopened', 'ready_for_review']);
+
+/**
+ * Recent webhook deliveries for the Settings panel, newest first.
+ * Returns delivery metadata only — never headers, signatures or payloads.
+ * `limit` defaults to 25 and is clamped to 1–100.
+ */
+webhookRouter.get('/deliveries', (req, res) => {
+  const raw = req.query.limit;
+  const parsed = typeof raw === 'string' ? Number(raw) : Number.NaN;
+  const limit = Number.isFinite(parsed)
+    ? Math.min(100, Math.max(1, Math.floor(parsed)))
+    : 25;
+  res.json({ items: db.listWebhookDeliveries(limit) });
+});
 
 webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
   const settings = db.getSettings();
@@ -103,9 +117,11 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
     message: `${body.repository?.full_name ?? ''} #${body.pull_request?.number ?? ''}`,
   });
 
-  if (!SCAN_ACTIONS.has(body.action ?? '')) {
+  const action = body.action ?? '';
+  const isContentEdit = action === 'edited' && shouldScanEditedPullRequest(body.changes);
+  if (!SCAN_ACTIONS.has(action) && !isContentEdit) {
     markDelivery('ignored');
-    res.status(202).json({ ok: true, ignored: `action:${body.action}` });
+    res.status(202).json({ ok: true, ignored: `action:${action}` });
     return;
   }
   if (!settings.githubAutoScan) {
@@ -150,6 +166,12 @@ webhookRouter.post('/github', raw({ type: '*/*' }), (req, res) => {
     updatedAt: pr.updated_at,
     mergedAt: pr.merged_at,
   });
+
+  if (isScanRunning(record.id)) {
+    markDelivery('ignored');
+    res.status(202).json({ ok: true, ignored: 'scan already running', pullRequestId: record.id });
+    return;
+  }
 
   // Acknowledge immediately; scan in the background.
   markDelivery('queued');

@@ -79,6 +79,16 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 const nowIso = (): string => new Date().toISOString();
 
+/** Metadata for one recorded GitHub webhook delivery — never headers or payloads. */
+export interface WebhookDelivery {
+  deliveryId: string;
+  event: string;
+  action: string | null;
+  repository: string | null;
+  receivedAt: string;
+  status: string;
+}
+
 class CyberShieldDb {
   private db: DatabaseSync;
   private stmtCache = new Map<string, StatementSync>();
@@ -229,6 +239,25 @@ class CyberShieldDb {
 
   updateWebhookDeliveryStatus(deliveryId: string, status: string): void {
     this.run('UPDATE webhook_deliveries SET status = ? WHERE delivery_id = ?', status, deliveryId);
+  }
+
+  /**
+   * Most recent webhook deliveries, newest first, for the Settings panel.
+   * Metadata only: headers, signatures and payloads are never stored, so
+   * they can never be returned here. `limit` is capped at 100.
+   */
+  listWebhookDeliveries(limit = 25): WebhookDelivery[] {
+    const capped = Number.isFinite(limit)
+      ? Math.min(100, Math.max(1, Math.floor(limit)))
+      : 25;
+    return this.all<WebhookDelivery>(
+      `SELECT delivery_id AS deliveryId, event, action, repository,
+              received_at AS receivedAt, status
+       FROM webhook_deliveries
+       ORDER BY received_at DESC, rowid DESC
+       LIMIT ?`,
+      capped,
+    );
   }
 
   /** Forget deliveries older than `maxAgeDays`; GitHub only redelivers recent ones. */

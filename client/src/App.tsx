@@ -1,4 +1,5 @@
-import { Link, Route, Routes } from 'react-router-dom';
+import { useEffect } from 'react';
+import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { ShieldQuestion } from 'lucide-react';
 import { Layout } from './components/Layout';
 import { DashboardPage } from './pages/DashboardPage';
@@ -30,6 +31,12 @@ function NotFoundPage() {
 }
 
 export default function App() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const titles: Record<string, string> = { '/': 'Dashboard', '/repos': 'Repositories', '/pulls': 'Pull Requests', '/findings': 'Findings', '/rules': 'Rules', '/settings': 'Settings' };
+    const title = titles[pathname] ?? (pathname.startsWith('/repos/') ? 'Repository' : pathname.startsWith('/pulls/') ? 'Pull Request' : 'Page not found');
+    document.title = `${title} | CyberShield`;
+  }, [pathname]);
   return (
     <Routes>
       <Route element={<Layout />}>
