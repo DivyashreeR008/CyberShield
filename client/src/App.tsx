@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router-dom';
 import { ShieldQuestion } from 'lucide-react';
 import { Layout } from './components/Layout';
@@ -10,6 +10,8 @@ import { PullDetailPage } from './pages/PullDetailPage';
 import { FindingsPage } from './pages/FindingsPage';
 import { RulesPage } from './pages/RulesPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { LoginPage } from './pages/LoginPage';
+import { api, ApiError, setOnUnauthenticated } from './lib/api';
 
 function NotFoundPage() {
   return (
@@ -32,11 +34,26 @@ function NotFoundPage() {
 
 export default function App() {
   const { pathname } = useLocation();
+  const [auth, setAuth] = useState<'loading' | 'in' | 'out' | 'error'>('loading');
+
+  useEffect(() => {
+    setOnUnauthenticated(() => setAuth('out'));
+    api
+      .me()
+      .then(() => setAuth('in'))
+      .catch((e) => setAuth(e instanceof ApiError && e.status === 401 ? 'out' : 'error'));
+  }, []);
+
   useEffect(() => {
     const titles: Record<string, string> = { '/': 'Dashboard', '/repos': 'Repositories', '/pulls': 'Pull Requests', '/findings': 'Findings', '/rules': 'Rules', '/settings': 'Settings' };
     const title = titles[pathname] ?? (pathname.startsWith('/repos/') ? 'Repository' : pathname.startsWith('/pulls/') ? 'Pull Request' : 'Page not found');
     document.title = `${title} | CyberShield`;
   }, [pathname]);
+
+  if (auth === 'loading') return <p className="py-24 text-center text-slate-500">Loading…</p>;
+  if (auth === 'out') return <LoginPage onLogin={() => setAuth('in')} />;
+  if (auth === 'error') return <p className="py-24 text-center text-slate-500">Cannot reach the server.</p>;
+
   return (
     <Routes>
       <Route element={<Layout />}>

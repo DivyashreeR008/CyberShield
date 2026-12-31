@@ -22,11 +22,32 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly code?: string,
   ) {
     super(message);
     this.name = 'ApiError';
   }
 }
+
+export interface Session {
+  authenticated: boolean;
+  authEnabled: boolean;
+  csrfToken: string | null;
+  expiresAt: string | null;
+}
+
+let csrfToken: string | null = null;
+let onUnauthenticated = () => {};
+export function setOnUnauthenticated(fn: () => void) {
+  onUnauthenticated = fn;
+}
+
+function saveSession(session: Session): Session {
+  csrfToken = session.csrfToken;
+  return session;
+}
+
+const getMe = () => request<Session>('/auth/me').then(saveSession);
 
 type QueryValue = string | number | boolean | undefined | null | string[];
 
@@ -44,13 +65,14 @@ function qs(params: Record<string, QueryValue>): string {
   return s ? `?${s}` : '';
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, retry = true): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api${path}`, {
       ...init,
       headers: {
         ...(init?.body ? { 'content-type': 'application/json' } : {}),
+        ...(csrfToken && init?.method && init.method !== 'GET' ? { 'x-csrf-token': csrfToken } : {}),
         ...(init?.headers ?? {}),
       },
     });
@@ -71,12 +93,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       payload && typeof payload === 'object' && 'error' in payload
         ? String((payload as { error: unknown }).error)
         : `Request failed with HTTP ${response.status}`;
-    throw new ApiError(message, response.status);
+    const code =
+      payload && typeof payload === 'object' && 'code' in payload
+        ? String((payload as { code: unknown }).code)
+        : undefined;
+    if (code === 'unauthenticated') {
+      csrfToken = null;
+      onUnauthenticated();
+    }
+    if (code === 'csrf_failed' && retry) {
+      await getMe();
+      return request<T>(path, init, false);
+    }
+    throw new ApiError(message, response.status, code);
   }
   return payload as T;
 }
 
 export const api = {
+  me: getMe,
+  login: (password: string) =>
+    request<Session>('/auth/login', { method: 'POST', body: JSON.stringify({ password }) }).then(saveSession),
+  logout: () =>
+    request<void>('/auth/logout', { method: 'POST' }).then(() => {
+      csrfToken = null;
+    }),
+
   health: () => request<HealthInfo>('/health'),
 
   stats: (days = 30) => request<StatsOverview>(`/stats${qs({ days })}`),
