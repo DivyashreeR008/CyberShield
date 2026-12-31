@@ -118,10 +118,16 @@ apiRouter.get(
 
 // ── Dashboard ───────────────────────────────────────────────────────────────
 
+function dashboardDays(raw: unknown): number {
+  const days = Number(raw);
+  if (!Number.isFinite(days) || days === 0) return 30;
+  return Math.min(365, Math.max(7, Math.floor(days)));
+}
+
 apiRouter.get(
   '/stats',
   h((req, res) => {
-    const days = Math.min(365, Math.max(7, Number(req.query.days) || 30));
+    const days = dashboardDays(req.query.days);
     res.json(db.overview(days));
   }),
 );
@@ -139,7 +145,7 @@ apiRouter.get(
 apiRouter.get(
   '/trends',
   h((req, res) => {
-    const days = Math.min(365, Math.max(7, Number(req.query.days) || 30));
+    const days = dashboardDays(req.query.days);
     res.json({ days, points: db.trend(days) });
   }),
 );
