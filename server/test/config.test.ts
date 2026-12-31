@@ -3,7 +3,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMinSeverity, resolveMinSeverity } from '../src/config';
+import { positiveInt, parseMinSeverity, resolveMinSeverity } from '../src/config';
 import { logger } from '../src/logger';
 import { SEVERITIES } from '../src/types';
 
@@ -36,4 +36,13 @@ test('resolveMinSeverity logs a warning via logger.warn when value is rejected',
   assert.equal(resolveMinSeverity('bogus'), 'info');
   assert.equal(warnings.length, 1);
   assert.equal(warnings[0].meta?.value, 'bogus');
+});
+
+test('positive numeric settings reject zero and negative values', () => {
+  for (const fallback of [300, 25, 4000]) {
+    for (const raw of ['-1', '0', '', undefined, 'bad']) {
+      assert.equal(positiveInt(raw, fallback), fallback);
+    }
+    assert.equal(positiveInt('12', fallback), 12);
+  }
 });
