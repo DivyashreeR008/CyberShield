@@ -366,12 +366,13 @@ CyberShield/
 
 ## Contributing
 
-CyberShield welcomes contributions from the KWoC 2026 community and from anyone interested in application security and developer tooling.
+CyberShield welcomes contributions from the KWoC 2026 and WOCS 2026 communities and from anyone interested in application security and developer tooling.
 
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, workflow, testing, and pull request expectations.
 - Follow [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) in all project spaces.
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 - See [ROADMAP.md](ROADMAP.md) and the [KWoC 2026 issue board](https://github.com/DivyashreeR008/CyberShield/issues?q=is%3Aissue+label%3A%22KWoC+2026%22).
+- Taking part in WOCS 2026? Pick an issue with the [`wocs` label](https://github.com/DivyashreeR008/CyberShield/issues?q=is%3Aissue+is%3Aopen+label%3Awocs) and read the [WOCS section of the contributor guide](CONTRIBUTING.md#winter-of-code-social-2026).
 - Use the GitHub issue forms and pull request template in `.github/`.
 
 Before opening a pull request, run:

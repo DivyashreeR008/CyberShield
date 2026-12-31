@@ -1,6 +1,6 @@
 # Contributing to CyberShield
 
-Thank you for helping make CyberShield better. This project welcomes contributions from the **KWoC 2026** community and from anyone interested in application security, developer tooling, or open source.
+Thank you for helping make CyberShield better. This project welcomes contributions from the **KWoC 2026** and **[WOCS 2026](#winter-of-code-social-2026)** communities and from anyone interested in application security, developer tooling, or open source.
 
 CyberShield is a full-stack GitHub pull request security scanner. Contributions can be code, tests, documentation, design feedback, bug reports, or careful reviews of another contributor's pull request.
 
@@ -32,6 +32,22 @@ By participating in this project, you agree to follow the [Code of Conduct](CODE
 6. Open a pull request and link the issue with `Closes #<number>`.
 
 If you are blocked, comment on the issue with what you tried and where you are stuck. Do not disappear silently after claiming an issue.
+
+## Winter of Code Social 2026
+
+CyberShield takes part in Winter of Code Social (WOCS) 2026.
+
+1. **Claim an issue.** Pick one from the [WOCS issue list](https://github.com/DivyashreeR008/CyberShield/issues?q=is%3Aissue+is%3Aopen+label%3Awocs), comment with a short plan, and wait for a maintainer or mentor to assign it to you before you start.
+2. **Open a pull request.** Work on a small, focused branch, link the issue with `Closes #<number>`, and run `npm test`, `npm run typecheck`, and `npm run build` first.
+3. **Get scored.** Only merged pull requests labeled `wocs` **and** one of `level 1`, `level 2`, or `level 3` earn points. Maintainers add these labels before merge.
+
+The [AI policy](#ai-policy) below applies to every contribution.
+
+## AI policy
+
+- AI-assisted contributions are allowed.
+- You must understand and be able to explain every change you submit.
+- Disclose AI tool use in the pull request description.
 
 ## Prerequisites
 
