@@ -114,3 +114,10 @@ test('csvFilename uses a UTC date', () => {
     'cybershield-findings-2026-12-12.csv',
   );
 });
+
+test('csvCell guards leading whitespace controls before quoting', () => {
+  assert.equal(csvCell('\t=1+1'), "'\t=1+1");
+  for (const prefix of ['\r', '\n']) {
+    assert.equal(csvCell(prefix + '=1+1'), `"'${prefix}=1+1"`);
+  }
+});
