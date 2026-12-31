@@ -56,11 +56,10 @@ function bool(key: string, fallback: boolean): boolean {
   return ['1', 'true', 'yes', 'on'].includes(v.toLowerCase());
 }
 
-function int(key: string, fallback: number): number {
-  const v = process.env[key];
+export function positiveInt(v: string | undefined, fallback: number): number {
   if (v === undefined || v === '') return fallback;
   const n = Number.parseInt(v, 10);
-  return Number.isFinite(n) ? n : fallback;
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 /** `owner/repo`, using the characters GitHub allows in names. */
@@ -157,7 +156,7 @@ const databasePath = databaseUrl
 
 export const config: ServerConfig = {
   root: ROOT,
-  port: int('PORT', 4000),
+  port: positiveInt(process.env.PORT, 4000),
   host: str('HOST', '127.0.0.1'),
   nodeEnv,
   corsOrigins: cors.origins,
@@ -171,9 +170,9 @@ export const config: ServerConfig = {
   aiBaseUrl: str('AI_BASE_URL', 'https://api.openai.com/v1').replace(/\/+$/, ''),
   aiApiKey: str('AI_API_KEY'),
   aiModel: str('AI_MODEL', 'gpt-4o-mini'),
-  aiMaxFindings: int('AI_MAX_FINDINGS', 25),
+  aiMaxFindings: positiveInt(process.env.AI_MAX_FINDINGS, 25),
   minSeverity: resolveMinSeverity(str('MIN_SEVERITY', 'info')),
-  maxFilesPerScan: int('MAX_FILES_PER_SCAN', 300),
+  maxFilesPerScan: positiveInt(process.env.MAX_FILES_PER_SCAN, 300),
   clientDist: path.join(ROOT, 'client', 'dist'),
 };
 
