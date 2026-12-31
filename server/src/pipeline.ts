@@ -61,7 +61,15 @@ function tally(findings: Array<{ severity: Severity }>): ScanCounts {
 }
 
 /** Markdown body published to the pull request. */
-export function buildCommentBody(scan: Scan, findings: CommentFinding[]): string {
+function securityCenterLink(value?: string): string {
+  const label = 'Security Center';
+  if (!value || !URL.canParse(value)) return label;
+  const url = new URL(value);
+  if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) return label;
+  return `<a href="${url.href.replace(/&/g, '&amp;')}">${label}</a>`;
+}
+
+export function buildCommentBody(scan: Scan, findings: CommentFinding[], centerUrl = process.env.SECURITY_CENTER_URL): string {
   const total = SEVERITIES.reduce((acc, s) => acc + scan.counts[s], 0);
   const parts = SEVERITIES.filter((s) => scan.counts[s] > 0)
     .map((s) => `${scan.counts[s]} ${s}`)
@@ -100,7 +108,7 @@ export function buildCommentBody(scan: Scan, findings: CommentFinding[]): string
 
   lines.push('---');
   lines.push(
-    `<sub>CyberShield · Secure Every Commit. Protect Every Deployment. · analysis: ${scan.analysisSource === 'llm' ? `AI model ${scan.aiMode}` : 'CyberShield AI semantic engine'} · <a href="#">Security Center</a></sub>`,
+    `<sub>CyberShield · Secure Every Commit. Protect Every Deployment. · analysis: ${scan.analysisSource === 'llm' ? `AI model ${scan.aiMode}` : 'CyberShield AI semantic engine'} · ${securityCenterLink(centerUrl)}</sub>`,
   );
   return lines.join('\n');
 }

@@ -100,6 +100,14 @@ before(async () => {
 
   const outcome = await runScan(pr.id, { trigger: 'manual' });
   assert.equal(outcome.scan.status, 'completed');
+  const { buildCommentBody } = await import('../src/pipeline.js');
+  for (const url of ['', '#', 'invalid']) {
+    const comment = buildCommentBody(outcome.scan, [], url);
+    assert.ok(comment.includes(' · Security Center</sub>'));
+    assert.ok(!comment.includes('href="#"'));
+  }
+  assert.ok(buildCommentBody(outcome.scan, [], 'https://example.org/dashboard')
+    .includes('<a href="https://example.org/dashboard">Security Center</a>'));
   assert.ok(outcome.findings.length >= 8, `expected findings from the demo fixture, got ${outcome.findings.length}`);
 
   server = createApp().listen(0, '127.0.0.1');
