@@ -21,7 +21,7 @@ export const FINDINGS_CSV_COLUMNS = [
 ] as const;
 
 /** Characters that make spreadsheet apps interpret a cell as a formula. */
-const FORMULA_PREFIX = /^[=+\-@]/;
+const FORMULA_PREFIX = /^[\t\r\n=+\-@]/;
 
 /** Escape one cell: neutralise formulas first, then apply RFC 4180 quoting. */
 export function csvCell(value: unknown): string {
