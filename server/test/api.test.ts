@@ -1033,3 +1033,13 @@ test('GET /api/activity supports offset pagination', async () => {
     }
   }
 });
+
+test('stats and trends agree on whole-day windows', async () => {
+  for (const [value, expected] of [['7.5', 7], ['invalid', 30], ['Infinity', 30], ['2', 7], ['400', 365]] as const) {
+    const stats = await api<{ trend: unknown[] }>(`/api/stats?days=${value}`);
+    const trends = await api<{ days: number; points: unknown[] }>(`/api/trends?days=${value}`);
+    assert.equal(stats.body.trend.length, expected);
+    assert.equal(trends.body.days, expected);
+    assert.equal(trends.body.points.length, expected);
+  }
+});
