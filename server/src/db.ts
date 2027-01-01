@@ -956,8 +956,12 @@ class CyberShieldDb {
   }
 
   /** Most recent scans across the platform (dashboard feed). */
-  recentScans(limit = 8): Scan[] {
-    return this.all<Row>('SELECT * FROM scans ORDER BY started_at DESC LIMIT ?', limit).map((r) => this.mapScan(r));
+  recentScans(limit = 8, offset = 0): Scan[] {
+    return this.all<Row>(
+      'SELECT * FROM scans ORDER BY started_at DESC, id DESC LIMIT ? OFFSET ?',
+      limit,
+      Math.max(0, offset),
+    ).map((r) => this.mapScan(r));
   }
 
   private findingsFilterClause(filter: FindingsFilter): { join: string; whereSql: string; params: unknown[] } {

@@ -500,8 +500,10 @@ apiRouter.post(
 apiRouter.get(
   '/scans',
   h((req, res) => {
-    const limit = Math.min(50, Math.max(1, Number(req.query.limit) || 8));
-    res.json({ items: db.recentScans(limit) });
+    const limit = Math.min(50, Math.max(1, Math.floor(Number(req.query.limit)) || 8));
+    const offsetRaw = Number(req.query.offset);
+    const offset = Number.isFinite(offsetRaw) && offsetRaw > 0 ? Math.floor(offsetRaw) : 0;
+    res.json({ items: db.recentScans(limit, offset) });
   }),
 );
 

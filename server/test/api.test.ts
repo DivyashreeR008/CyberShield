@@ -1033,3 +1033,53 @@ test('GET /api/activity supports offset pagination', async () => {
     }
   }
 });
+
+test('GET /api/scans supports offset pagination', async () => {
+  const insertedIds: string[] = [];
+  const baseMs = Date.parse('2030-01-01T00:00:00.000Z');
+  for (let i = 0; i < 5; i++) {
+    const scan = db.insertScan({
+      pullRequestId: prId,
+      status: 'completed',
+      trigger: 'manual',
+      aiMode: 'offline',
+      headSha: `scan-page-${i}`,
+      startedAt: new Date(baseMs + i * 1000).toISOString(),
+    });
+    insertedIds.push(scan.id);
+  }
+  try {
+    const all = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=50');
+    assert.equal(all.res.status, 200);
+    assert.ok(all.body.items.length >= 5);
+
+    const page1 = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=2&offset=0');
+    const page2 = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=2&offset=2');
+    const page3 = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=2&offset=4');
+    const empty = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=2&offset=999');
+    const negative = await api<{ items: Array<{ id: string }> }>('/api/scans?limit=2&offset=-5');
+
+    assert.deepEqual(
+      page1.body.items.map((s) => s.id),
+      all.body.items.slice(0, 2).map((s) => s.id),
+    );
+    assert.deepEqual(
+      page2.body.items.map((s) => s.id),
+      all.body.items.slice(2, 4).map((s) => s.id),
+    );
+    assert.deepEqual(
+      page3.body.items.map((s) => s.id),
+      all.body.items.slice(4, 6).map((s) => s.id),
+    );
+    assert.deepEqual(empty.body.items, []);
+    assert.deepEqual(negative.body.items, page1.body.items);
+
+    const defaultRes = await api<{ items: Array<{ id: string }> }>('/api/scans');
+    assert.equal(defaultRes.res.status, 200);
+    assert.deepEqual(defaultRes.body.items[0]?.id, insertedIds[4]);
+  } finally {
+    for (const id of insertedIds) {
+      db.run('DELETE FROM scans WHERE id = ?', id);
+    }
+  }
+});
