@@ -4,111 +4,85 @@ import { useApi, useDebouncedValue } from "./hooks";
 
 type Payload = { name: string };
 
-function jsonResponse(payload: Payload, ok = true, status = 200): Response {
-  return {
-    ok,
-    status,
-    json: vi.fn().mockResolvedValue(payload),
-  } as unknown as Response;
-}
-
 describe("useApi", () => {
-  const fetchMock = vi.fn();
-
-  beforeEach(() => {
-    fetchMock.mockReset();
-    vi.stubGlobal("fetch", fetchMock);
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
   it("loads data on mount and clears the loading flag", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ name: "shield" }));
+    const fetcher = vi.fn<() => Promise<Payload>>().mockResolvedValue({ name: "shield" });
 
-    const { result } = renderHook(() => useApi<Payload>("/api/things"));
+    const { result } = renderHook(() => useApi<Payload>(fetcher));
 
     expect(result.current.loading).toBe(true);
-    expect(result.current.data).toBeNull();
-    expect(result.current.error).toBeNull();
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.error).toBeUndefined();
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 
     expect(result.current.data).toEqual({ name: "shield" });
-    expect(result.current.error).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/things",
-      expect.objectContaining({
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    expect(result.current.error).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("surfaces the status when the response is not ok", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ name: "nope" }, false, 500));
+  it("surfaces the error message when the fetcher rejects", async () => {
+    const fetcher = vi.fn<() => Promise<Payload>>().mockRejectedValue(new Error("offline"));
 
-    const { result } = renderHook(() => useApi<Payload>("/api/broken"));
+    const { result } = renderHook(() => useApi<Payload>(fetcher));
 
     await waitFor(() => expect(result.current.loading).toBe(false));
 
-    expect(result.current.data).toBeNull();
-    expect(result.current.error).toBe("Request failed: 500");
-  });
-
-  it("surfaces the message when the request itself fails", async () => {
-    fetchMock.mockRejectedValue(new Error("offline"));
-
-    const { result } = renderHook(() => useApi<Payload>("/api/unreachable"));
-
-    await waitFor(() => expect(result.current.loading).toBe(false));
-
-    expect(result.current.data).toBeNull();
+    expect(result.current.data).toBeUndefined();
     expect(result.current.error).toBe("offline");
   });
 
-  it("waits for refetch when autoFetch is off", async () => {
-    fetchMock.mockResolvedValue(jsonResponse({ name: "later" }));
+  it("stringifies non-Error rejection values", async () => {
+    const fetcher = vi.fn<() => Promise<Payload>>().mockRejectedValue("boom");
 
-    const { result } = renderHook(() =>
-      useApi<Payload>("/api/manual", {}, false),
-    );
+    const { result } = renderHook(() => useApi<Payload>(fetcher));
 
-    expect(result.current.loading).toBe(false);
-    expect(fetchMock).not.toHaveBeenCalled();
+    await waitFor(() => expect(result.current.loading).toBe(false));
 
-    await act(async () => {
-      await result.current.refetch();
-    });
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(result.current.data).toEqual({ name: "later" });
-    expect(result.current.loading).toBe(false);
+    expect(result.current.data).toBeUndefined();
+    expect(result.current.error).toBe("boom");
   });
 
-  it("fetches again when the url changes", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ name: "first" }))
-      .mockResolvedValueOnce(jsonResponse({ name: "second" }));
+  it("re-runs the fetcher when deps change", async () => {
+    const fetcher = vi
+      .fn<(id: string) => Promise<Payload>>()
+      .mockResolvedValueOnce({ name: "first" })
+      .mockResolvedValueOnce({ name: "second" });
 
     const { result, rerender } = renderHook(
-      ({ url }: { url: string }) => useApi<Payload>(url),
-      { initialProps: { url: "/api/one" } },
+      ({ id }: { id: string }) => useApi<Payload>(() => fetcher(id), [id]),
+      { initialProps: { id: "one" } },
     );
 
     await waitFor(() => expect(result.current.data).toEqual({ name: "first" }));
 
-    rerender({ url: "/api/two" });
+    rerender({ id: "two" });
 
-    await waitFor(() =>
-      expect(result.current.data).toEqual({ name: "second" }),
-    );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(fetchMock).toHaveBeenLastCalledWith(
-      "/api/two",
-      expect.anything(),
-    );
+    await waitFor(() => expect(result.current.data).toEqual({ name: "second" }));
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(fetcher).toHaveBeenNthCalledWith(1, "one");
+    expect(fetcher).toHaveBeenNthCalledWith(2, "two");
+  });
+
+  it("re-runs the fetcher on refetch and preserves previous data on error", async () => {
+    const fetcher = vi
+      .fn<() => Promise<Payload>>()
+      .mockResolvedValueOnce({ name: "initial" })
+      .mockRejectedValueOnce(new Error("temporary failure"));
+
+    const { result } = renderHook(() => useApi<Payload>(fetcher));
+
+    await waitFor(() => expect(result.current.data).toEqual({ name: "initial" }));
+
+    act(() => {
+      result.current.refetch();
+    });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result.current.data).toEqual({ name: "initial" });
+    expect(result.current.error).toBe("temporary failure");
   });
 });
 
