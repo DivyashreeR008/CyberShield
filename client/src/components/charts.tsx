@@ -45,6 +45,8 @@ export function TrendChart({ points, height = 188 }: { points: TrendPoint[]; hei
   const buckets = bucketPoints(points);
   const max = Math.max(1, ...buckets.map((b) => b.total));
   const [hover, setHover] = useState<number | null>(null);
+  const [focused, setFocused] = useState<number | null>(null);
+  const active = hover ?? focused;
   const empty = buckets.every((b) => b.total === 0);
   const mid = Math.round(max / 2);
   const labelEvery = Math.max(1, Math.ceil(buckets.length / 6));
@@ -83,6 +85,11 @@ export function TrendChart({ points, height = 188 }: { points: TrendPoint[]; hei
           )}
           <div className="relative flex h-full items-end gap-[3px]">
             {buckets.map((bucket, i) => {
+              const startDate = dayLabel(bucket.start);
+              const date = bucket.end === bucket.start ? startDate : `${startDate} – ${dayLabel(bucket.end)}`;
+              const severityCounts = SEVERITY_ORDER.map(
+                (s) => `${SEVERITY_META[s].label}: ${bucket.counts[s]}`
+              ).join(', ');
               const align =
                 i < 3
                   ? 'left-0 translate-x-0'
@@ -92,7 +99,24 @@ export function TrendChart({ points, height = 188 }: { points: TrendPoint[]; hei
               return (
                 <div
                   key={bucket.start}
-                  className="group relative flex h-full flex-1 cursor-default flex-col-reverse"
+                  className="group relative flex h-full flex-1 cursor-default flex-col-reverse focus-visible:outline focus-visible:outline-offset-2 focus-visible:outline-sky-400"
+                  role="img"
+                  tabIndex={0}
+                  aria-label={`${date}, ${bucket.total} total findings, ${severityCounts}, ${bucket.scans} scans`}
+                  onFocus={() => {
+                    setHover(null);
+                    setFocused(i);
+                  }}
+                  onBlur={() => {
+                    setFocused(null);
+                    setHover((current) => current === i ? null : current);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape') {
+                      setHover(null);
+                      setFocused(null);
+                    }
+                  }}
                   onMouseEnter={() => setHover(i)}
                 >
                   {SEVERITY_ORDER.map((s) => {
@@ -106,19 +130,18 @@ export function TrendChart({ points, height = 188 }: { points: TrendPoint[]; hei
                           height: `${(count / max) * 100}%`,
                           minHeight: 2,
                           background: SEVERITY_META[s].hex,
-                          opacity: hover === null || hover === i ? 1 : 0.55,
+                          opacity: active === null || active === i ? 1 : 0.55,
                           marginBottom: 2,
                         }}
                       />
                     );
                   })}
-                  {hover === i && (
+                  {active === i && (
                     <div
                       className={`pointer-events-none absolute bottom-full z-20 mb-2 w-44 rounded-lg border border-white/10 bg-[#0b1523]/98 p-3 text-left shadow-2xl shadow-black/60 ${align}`}
                     >
                       <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                        {dayLabel(bucket.start)}
-                        {bucket.end !== bucket.start ? ` – ${dayLabel(bucket.end)}` : ''}
+                        {date}
                       </p>
                       <div className="space-y-1">
                         {SEVERITY_ORDER.filter((s) => bucket.counts[s] > 0).map((s) => (
