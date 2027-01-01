@@ -491,3 +491,133 @@ test('scanFile falls back to info when minSeverity is invalid instead of droppin
   const sqli = findings.find((f) => f.rule.id === 'CS2001');
   assert.ok(sqli, 'expected CS2001 finding when minSeverity falls back to info');
 });
+
+function protoPollutionFindings(lines: string[], changedLines?: number[]) {
+  return scanFile({
+    path: 'src/settings.ts',
+    content: lines.join('\n'),
+    changedLines: changedLines ?? lines.map((_, i) => i + 1),
+  }).filter((f) => f.rule.id === 'CS2014');
+}
+
+test('CS2014 is registered with prototype pollution metadata', () => {
+  const findings = protoPollutionFindings(['_.merge(config, req.body);']);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].rule.category, 'injection');
+  assert.equal(findings[0].rule.severity, 'high');
+  assert.equal(findings[0].rule.cwe, 'CWE-1321');
+  assert.match(findings[0].rule.owasp ?? '', /A08:2021/);
+});
+
+test('detects prototype pollution via untrusted merges and dynamic keys (CS2014)', () => {
+  const vulnerable: Array<{ name: string; lines: string[] }> = [
+    {
+      name: 'Object.assign into existing object',
+      lines: ['export function update(req, config) {', '  Object.assign(config, req.body);', '}'],
+    },
+    {
+      name: 'lodash _.merge with request body',
+      lines: ['export function update(req, config) {', '  _.merge(config, req.body);', '}'],
+    },
+    {
+      name: '_.defaultsDeep with request query',
+      lines: ['export function update(req, defaults) {', '  _.defaultsDeep(defaults, req.query);', '}'],
+    },
+    {
+      name: 'deepmerge helper with request body',
+      lines: ['export function update(req, settings) {', '  return deepmerge(settings, req.body.prefs);', '}'],
+    },
+    {
+      name: 'direct computed-key assignment from req.query',
+      lines: ['export function set(req, target) {', '  target[req.query.key] = req.body.value;', '}'],
+    },
+    {
+      name: 'computed-key assignment via key variable from req.body',
+      lines: [
+        'export function set(req, target) {',
+        '  const key = req.body.key;',
+        '  target[key] = req.body.value;',
+        '}',
+      ],
+    },
+    {
+      name: 'merge fed via local variable bound to req.body',
+      lines: [
+        'export function update(req, config) {',
+        '  const payload = req.body;',
+        '  _.merge(config, payload);',
+        '}',
+      ],
+    },
+    {
+      name: 'comment mentioning prototype does not suppress detection',
+      lines: [
+        '// TODO: guard against prototype pollution',
+        'export function update(req, config) {',
+        '  Object.assign(config, req.body);',
+        '}',
+      ],
+    },
+  ];
+
+  for (const c of vulnerable) {
+    assert.ok(protoPollutionFindings(c.lines).length >= 1, `${c.name}: expected CS2014 finding`);
+  }
+});
+
+test('CS2014 deduplicates overlapping changed lines and stays scoped to the diff', () => {
+  const lines = [
+    'export function update(req, config) {',
+    '  _.merge(config, req.body);',
+    '  return config;',
+    '}',
+    '',
+    'export function health(req, res) {',
+    "  res.json({ ok: true });",
+    '}',
+  ];
+  assert.equal(protoPollutionFindings(lines, [1, 2, 3]).length, 1);
+  assert.equal(protoPollutionFindings(lines, [7]).length, 0);
+});
+
+test('does not flag safe merges, Object.create(null), or guarded keys (CS2014)', () => {
+  const safe: Array<{ name: string; lines: string[] }> = [
+    {
+      name: 'static literal merge without request data',
+      lines: ['const merged = Object.assign({ a: 1 }, { b: 2 });'],
+    },
+    {
+      name: 'merge into Object.create(null)',
+      lines: ['const safe = Object.assign(Object.create(null), req.body);'],
+    },
+    {
+      name: 'shallow copy into fresh object literal',
+      lines: ['const copy = Object.assign({}, req.body);'],
+    },
+    {
+      name: 'guarded against __proto__ / constructor / prototype',
+      lines: [
+        'const key = req.query.key;',
+        "if (key === '__proto__' || key === 'constructor' || key === 'prototype') return;",
+        'target[key] = req.body.value;',
+      ],
+    },
+    {
+      name: 'guarded by allow-list',
+      lines: [
+        'const ALLOWED_KEYS = new Set(["theme"]);',
+        'const key = req.query.key;',
+        'if (!ALLOWED_KEYS.has(key)) return;',
+        'target[key] = req.body.value;',
+      ],
+    },
+    {
+      name: 'non-tainted array index storing request value',
+      lines: ['export function push(req, items, idx) {', '  items[idx] = req.body.value;', '}'],
+    },
+  ];
+
+  for (const c of safe) {
+    assert.equal(protoPollutionFindings(c.lines).length, 0, `${c.name}: unexpected CS2014 finding`);
+  }
+});

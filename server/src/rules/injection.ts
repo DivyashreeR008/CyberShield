@@ -395,4 +395,52 @@ return res.redirect(target);`,
     exploitTemplate:
       'The redirect at {file}:{line} passes `{matched}` straight from request input. An attacker can send a victim a trusted link containing ?next=https://evil.example/login to redirect them to a credential-harvesting page or capture OAuth redirect parameters.',
   },
+  {
+    id: 'CS2014',
+    name: 'Prototype pollution via untrusted object merge',
+    category: 'injection',
+    severity: 'high',
+    confidence: 'medium',
+    cwe: 'CWE-1321',
+    owasp: 'A08:2021 – Software and Data Integrity Failures',
+    description:
+      'Untrusted request data is merged into an existing object or written via an attacker-controlled property key without blocking __proto__, constructor, or prototype keys.',
+    impact:
+      'An attacker can supply keys such as __proto__.isAdmin or constructor.prototype.polluted to mutate Object.prototype across the Node.js process, leading to privilege escalation, logic bypasses, denial of service, or remote code execution via gadget chains.',
+    remediation:
+      'Use Object.create(null) or Map for dynamic dictionaries, copy only explicitly allow-listed keys, or reject "__proto__", "constructor", and "prototype" before merging or assigning dynamic properties.',
+    references: [
+      'https://cheatsheetseries.owasp.org/cheatsheets/Prototype_Pollution_Prevention_Cheat_Sheet.html',
+      'https://cwe.mitre.org/data/definitions/1321.html',
+    ],
+    scope: 'window',
+    windowRadius: 2,
+    patterns: [
+      // Object.assign into an existing object from request data (skipping Object.create(null) and fresh {} targets).
+      /\bObject\.assign\s*\(\s*(?!Object\.create\s*\(\s*null\s*\)|\{\s*\})[^,]+,\s*[^)]*\b(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b/,
+      // Deep-merge helpers receiving request data directly.
+      /(?:\b(?:_|lodash)\.)?(?:merge|mergeWith|defaultsDeep|deepmerge|deepMerge)\s*\(\s*(?!Object\.create\s*\(\s*null\s*\))[^,]+,\s*[^)]*\b(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b/,
+      // Merge / Object.assign fed a variable bound directly to request data in the same window.
+      /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b[\s\S]{0,160}(?:\bObject\.assign|(?:\b(?:_|lodash)\.)?(?:merge|mergeWith|defaultsDeep|deepmerge|deepMerge))\s*\(\s*(?!Object\.create\s*\(\s*null\s*\)|\{\s*\})[^,]+,\s*[^)]*\b\1\b/,
+      // Computed-key assignment indexed directly by request input.
+      /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\s*\[\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b[^\]]*\]\s*=(?!=)/,
+      // Computed-key assignment using a key variable sourced from request input in the same window.
+      /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b[\s\S]{0,160}\[\s*\1\s*\]\s*=(?!=)/,
+    ],
+    require: [/\b(?:ctx\.request|req|request|ctx)\.(?:body|query|params)\b/],
+    exclude: [
+      /\bObject\.create\s*\(\s*null\s*\)/,
+      /['"](?:__proto__|constructor|prototype)['"]/,
+      /\b(?:allowedKeys|allowlist|allow_list|ALLOWED_KEYS)\b/i,
+    ],
+    fixExample: `// Vulnerable:  _.merge(config, req.body);
+// Fixed — copy only explicitly allow-listed keys:
+const ALLOWED_KEYS = new Set(['theme', 'locale']);
+for (const [key, value] of Object.entries(req.body ?? {})) {
+  if (!ALLOWED_KEYS.has(key)) continue;
+  config[key] = value;
+}`,
+    exploitTemplate:
+      'The merge or property write at {file}:{line} consumes `{matched}` directly from request data. Sending JSON such as {"__proto__": {"isAdmin": true}} can pollute Object.prototype and alter security checks across the running process.',
+  },
 ];

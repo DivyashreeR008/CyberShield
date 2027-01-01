@@ -160,6 +160,11 @@ test('CyberShield API and scan pipeline', async (t) => {
     assert.equal(nosql.severity, 'high');
     assert.equal(nosql.cwe, 'CWE-943');
     assert.match(nosql.owasp ?? '', /A03:2021/);
+
+    const proto = body.items.find((rule) => rule.id === 'CS2014');
+    assert.ok(proto, 'expected the CS2014 prototype pollution rule');
+    assert.equal(proto.severity, 'high');
+    assert.equal(proto.cwe, 'CWE-1321');
   });
 
   await t.test('pull request list and detail return scanned results', async () => {
