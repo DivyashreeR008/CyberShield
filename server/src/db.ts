@@ -41,6 +41,20 @@ export function computeRiskScore(counts: Partial<ScanCounts>): number {
   return Math.max(0, Math.min(100, Math.round(100 * (1 - Math.exp(-sum / 18)))));
 }
 
+/**
+ * Escape SQL LIKE wildcards so a user search term matches literally.
+ * Pair with `ESCAPE '\'` on every LIKE clause that uses the pattern:
+ * without escaping, searching for `%` or `_` matches unrelated rows.
+ */
+export function escapeLikePattern(term: string): string {
+  return term.replace(/[\\%_]/g, '\\$&');
+}
+
+/** Wrap a search term in `%...%` for a substring LIKE match, wildcards escaped. */
+function likePattern(term: string): string {
+  return `%${escapeLikePattern(term)}%`;
+}
+
 export function gradeFor(score: number): 'A' | 'B' | 'C' | 'D' | 'F' {
   if (score < 10) return 'A';
   if (score < 30) return 'B';
@@ -526,8 +540,8 @@ class CyberShieldDb {
       params.push(filter.state);
     }
     if (filter.q) {
-      where.push('(p.title LIKE ? OR p.author LIKE ? OR r.full_name LIKE ?)');
-      const like = `%${filter.q}%`;
+      where.push("(p.title LIKE ? ESCAPE '\\' OR p.author LIKE ? ESCAPE '\\' OR r.full_name LIKE ? ESCAPE '\\')");
+      const like = likePattern(filter.q);
       params.push(like, like, like);
     }
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
@@ -988,8 +1002,10 @@ class CyberShieldDb {
       params.push(filter.minScore);
     }
     if (filter.q) {
-      where.push('(f.title LIKE ? OR f.file LIKE ? OR f.message LIKE ? OR r.full_name LIKE ?)');
-      const like = `%${filter.q}%`;
+      where.push(
+        "(f.title LIKE ? ESCAPE '\\' OR f.file LIKE ? ESCAPE '\\' OR f.message LIKE ? ESCAPE '\\' OR r.full_name LIKE ? ESCAPE '\\')",
+      );
+      const like = likePattern(filter.q);
       params.push(like, like, like, like);
     }
     return {
@@ -1399,12 +1415,12 @@ class CyberShieldDb {
 
   /** Simple full-text-ish search across findings for the command palette. */
   search(q: string, limit = 10): Array<{ type: string; label: string; sub: string; href: string }> {
-    const like = `%${q}%`;
+    const like = likePattern(q);
     const out: Array<{ type: string; label: string; sub: string; href: string }> = [];
     for (const r of this.all<Row>(
       `SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p
        JOIN repositories r ON r.id = p.repo_id
-       WHERE p.title LIKE ? OR r.full_name LIKE ? LIMIT ?`,
+       WHERE p.title LIKE ? ESCAPE '\\' OR r.full_name LIKE ? ESCAPE '\\' LIMIT ?`,
       like,
       like,
       limit,
@@ -1419,7 +1435,7 @@ class CyberShieldDb {
     for (const r of this.all<Row>(
       `SELECT f.id, f.rule_name, f.file, r.full_name FROM findings f
        JOIN repositories r ON r.id = f.repo_id
-       WHERE f.title LIKE ? OR f.file LIKE ? OR f.rule_id LIKE ? LIMIT ?`,
+       WHERE f.title LIKE ? ESCAPE '\\' OR f.file LIKE ? ESCAPE '\\' OR f.rule_id LIKE ? ESCAPE '\\' LIMIT ?`,
       like,
       like,
       like,
