@@ -1,6 +1,6 @@
 /** Single repository posture and pull request history. */
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowUpRight,
   GitBranch,
@@ -9,6 +9,7 @@ import {
   Lock,
   RefreshCw,
   ScanLine,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApi, useToast } from '../lib/hooks';
@@ -21,18 +22,23 @@ import {
   GradeBadge,
   InlineLink,
   LoadingPage,
+  Modal,
   PageHeader,
   SectionCard,
   SeverityCounts,
+  Spinner,
   StatCard,
 } from '../components/ui';
 
 export function RepositoryPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
+  const navigate = useNavigate();
   const fullName = `${owner ?? ''}/${repo ?? ''}`;
   const detail = useApi(() => api.repo(fullName), [fullName]);
   const { toast } = useToast();
   const [syncing, setSyncing] = useState(false);
+  const [removeOpen, setRemoveOpen] = useState(false);
+  const [removing, setRemoving] = useState(false);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -44,6 +50,22 @@ export function RepositoryPage() {
       toast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
       setSyncing(false);
+    }
+  };
+
+  const handleRemove = async () => {
+    if (removing) return;
+    setRemoving(true);
+    try {
+      const res = await api.disconnectRepo(fullName);
+      setRemoveOpen(false);
+      toast(`Removed ${res.repository}`, 'success');
+      navigate('/repos');
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.trim() ? err.message : 'Failed to remove repository.';
+      toast(message, 'error');
+      setRemoving(false);
     }
   };
 
@@ -107,6 +129,13 @@ export function RepositoryPage() {
                 GitHub <ArrowUpRight className="h-3.5 w-3.5" />
               </a>
             )}
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => setRemoveOpen(true)}
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Remove repository
+            </button>
             <Link to={`/pulls?repo=${encodeURIComponent(repository.fullName)}`} className="btn btn-primary btn-sm">
               <GitPullRequest className="h-3.5 w-3.5" /> Pull requests
             </Link>
@@ -233,6 +262,53 @@ export function RepositoryPage() {
       >
         <PullsTable pulls={pulls} showRepo={false} />
       </SectionCard>
+
+      <Modal
+        open={removeOpen}
+        onClose={() => {
+          if (!removing) setRemoveOpen(false);
+        }}
+        title="Remove repository"
+        subtitle={repository.fullName}
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => setRemoveOpen(false)}
+              disabled={removing}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => void handleRemove()}
+              disabled={removing}
+            >
+              {removing ? <Spinner className="h-3.5 w-3.5" /> : <Trash2 className="h-3.5 w-3.5" />}
+              {removing ? 'Removing...' : 'Remove repository'}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3 p-5 text-[13px] leading-relaxed text-slate-300">
+          <p>
+            Removing <span className="font-mono text-white">{repository.fullName}</span> will
+            permanently delete this repository, its pull requests, scans, and findings from
+            CyberShield.
+          </p>
+          <p className="text-slate-400">Your repository on GitHub will not be changed.</p>
+          <p className="text-xs text-slate-500">
+            Demo repositories can be restored with{' '}
+            <code className="rounded bg-white/[0.06] px-1.5 py-0.5 font-mono text-[11px] text-slate-300">
+              npm run seed -- --force
+            </code>
+            .
+          </p>
+        </div>
+      </Modal>
     </div>
   );
 }

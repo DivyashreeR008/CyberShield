@@ -340,6 +340,30 @@ apiRouter.get(
   }),
 );
 
+apiRouter.delete(
+  '/repos/:owner/:repo',
+  h((req, res) => {
+    const owner = String(req.params.owner ?? '');
+    const repo = String(req.params.repo ?? '');
+    if (!REPO_SEGMENT_RE.test(owner) || !REPO_SEGMENT_RE.test(repo)) {
+      res.status(400).json({ error: 'Invalid repository owner or name.' });
+      return;
+    }
+    const fullName = `${owner}/${repo}`;
+    const deleted = db.deleteRepository(fullName);
+    if (!deleted) {
+      res.status(404).json({ error: `Repository not found: ${fullName}` });
+      return;
+    }
+    db.addActivity('repo.removed', {
+      repoFullName: fullName,
+      title: `Removed ${fullName}`,
+      message: 'Removed repository and its pull requests, scans, and findings from CyberShield.',
+    });
+    res.json({ ok: true, repository: fullName });
+  }),
+);
+
 apiRouter.get(
   '/repos/:owner/:repo/pulls',
   h((req, res) => {

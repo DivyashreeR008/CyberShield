@@ -368,6 +368,13 @@ class CyberShieldDb {
     return row ? this.mapRepository(row) : undefined;
   }
 
+  deleteRepository(fullName: string): boolean {
+    const existing = this.get<{ id: string }>('SELECT id FROM repositories WHERE full_name = ?', fullName);
+    if (!existing) return false;
+    const result = this.stmt('DELETE FROM repositories WHERE id = ?').run(existing.id);
+    return Number(result.changes) > 0;
+  }
+
   getRepositoryById(id: string): Repository | undefined {
     const row = this.get<Row>('SELECT * FROM repositories WHERE id = ?', id);
     return row ? this.mapRepository(row) : undefined;

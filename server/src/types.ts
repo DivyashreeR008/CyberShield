@@ -255,6 +255,7 @@ export interface ActivityEvent {
     | 'webhook.duplicate'
     | 'webhook.rejected'
     | 'repo.added'
+    | 'repo.removed'
     | 'settings.updated';
   repoFullName: string;
   prNumber?: number | null;

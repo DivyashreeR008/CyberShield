@@ -98,6 +98,8 @@ export const api = {
       `/repos/${fullName}/sync`,
       { method: 'POST' },
     ),
+  disconnectRepo: (fullName: string) =>
+    request<{ ok: true; repository: string }>(`/repos/${fullName}`, { method: 'DELETE' }),
   repo: (fullName: string) => request<RepoDetail>(`/repos/${fullName}`),
   repoPulls: (fullName: string, params: Record<string, QueryValue> = {}) =>
     request<Paged<PullRequest>>(`/repos/${fullName}/pulls${qs(params)}`),
