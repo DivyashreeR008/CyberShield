@@ -1361,11 +1361,13 @@ class CyberShieldDb {
     };
   }
 
-  trend(days = 30): TrendPoint[] {
+  trend(days = 30, now = new Date()): TrendPoint[] {
     const points: TrendPoint[] = [];
-    const start = new Date();
-    start.setHours(0, 0, 0, 0);
-    start.setDate(start.getDate() - (days - 1));
+    // Bucket by UTC day end to end: stored timestamps are ISO/UTC and the SQL
+    // below groups by substr(..., 1, 10), so the range must start at UTC
+    // midnight too — local midnight shifts the buckets outside UTC.
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+    start.setUTCDate(start.getUTCDate() - (days - 1));
     const byDate = new Map<string, TrendPoint>();
     for (let i = 0; i < days; i++) {
       const d = new Date(start.getTime() + i * 86400_000);
