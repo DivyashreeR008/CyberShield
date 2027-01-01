@@ -335,7 +335,7 @@ apiRouter.get(
       pulls,
       topRules: db.topRulesForRepo(repository.id),
       severityDist: repository.counts,
-      recentScans: db.recentScans(10).filter((s) => s.repoFullName === fullName),
+      recentScans: db.listScansForRepo(repository.id, 10),
     });
   }),
 );

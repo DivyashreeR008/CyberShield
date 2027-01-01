@@ -960,6 +960,18 @@ class CyberShieldDb {
     return this.all<Row>('SELECT * FROM scans ORDER BY started_at DESC LIMIT ?', limit).map((r) => this.mapScan(r));
   }
 
+  /** Most recent scans for one repository, newest first. */
+  listScansForRepo(repoId: string, limit = 10): Scan[] {
+    return this.all<Row>(
+      `SELECT s.* FROM scans s
+       JOIN pull_requests p ON p.id = s.pull_request_id
+       WHERE p.repo_id = ?
+       ORDER BY s.started_at DESC LIMIT ?`,
+      repoId,
+      limit,
+    ).map((r) => this.mapScan(r));
+  }
+
   private findingsFilterClause(filter: FindingsFilter): { join: string; whereSql: string; params: unknown[] } {
     const where: string[] = [];
     const params: unknown[] = [];

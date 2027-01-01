@@ -1033,3 +1033,42 @@ test('GET /api/activity supports offset pagination', async () => {
     }
   }
 });
+
+test('GET /api/repos/:owner/:repo returns that repository’s recent scans only', async () => {
+  const addPr = (name: string) => {
+    const repo = db.upsertRepository({ fullName: `scoped/${name}`, name, owner: 'scoped' });
+    return db.upsertPullRequest({
+      repoId: repo.id,
+      number: 1,
+      title: name,
+      author: 'tester',
+      state: 'open',
+      headRef: 'feature',
+      baseRef: 'main',
+      headSha: 'head',
+      baseSha: 'base',
+      url: `https://github.com/scoped/${name}/pull/1`,
+    });
+  };
+  const addScan = (pullRequestId: string, startedAt: string) =>
+    db.insertScan({ pullRequestId, status: 'completed', trigger: 'manual', aiMode: 'offline', startedAt }).id;
+
+  const quiet = addPr('quiet');
+  const busy = addPr('busy');
+  const older = addScan(quiet.id, '2000-01-01T00:00:00.000Z');
+  const newer = addScan(quiet.id, '2000-01-02T00:00:00.000Z');
+  for (let i = 0; i < 11; i++) {
+    addScan(busy.id, new Date(Date.now() + i * 1000).toISOString());
+  }
+
+  const quietDetail = await api<{ recentScans: { id: string }[] }>('/api/repos/scoped/quiet');
+  assert.equal(quietDetail.res.status, 200);
+  assert.deepEqual(
+    quietDetail.body.recentScans.map((s) => s.id),
+    [newer, older],
+  );
+
+  const busyDetail = await api<{ recentScans: { repoFullName: string }[] }>('/api/repos/scoped/busy');
+  assert.equal(busyDetail.body.recentScans.length, 10);
+  assert.ok(busyDetail.body.recentScans.every((s) => s.repoFullName === 'scoped/busy'));
+});
