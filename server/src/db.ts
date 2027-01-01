@@ -813,7 +813,7 @@ class CyberShieldDb {
           JSON.stringify(f.snippet),
           nextStatus,
           ts,
-          status === 'resolved' ? ts : null,
+          null,
           Number(existing.occurrences) + 1,
           f.ai ? JSON.stringify(f.ai) : null,
           f.cwe ?? null,
