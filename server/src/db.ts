@@ -1333,7 +1333,6 @@ class CyberShieldDb {
       demoScans: Number(this.get<{ n: number }>("SELECT COUNT(*) AS n FROM scans WHERE trigger = 'demo'")?.n ?? 0),
       commentsPosted: Number(this.get<{ n: number }>('SELECT COUNT(*) AS n FROM scans WHERE comment_posted = 1')?.n ?? 0),
     };
-    coverage.autoScans = coverage.webhookScans;
 
     const mtr = this.get<{ avg: number | null }>(
       `SELECT AVG((julianday(resolved_at) - julianday(first_seen_at)) * 24) AS avg
