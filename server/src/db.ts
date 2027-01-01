@@ -24,6 +24,7 @@ import {
   SEVERITIES,
   SEVERITY_WEIGHT,
 } from './types';
+import { ALL_RULES } from './rules';
 import { newId } from './utils/hash';
 
 export const emptyCounts = (): ScanCounts => ({
@@ -1397,26 +1398,58 @@ class CyberShieldDb {
     return points;
   }
 
-  /** Simple full-text-ish search across findings for the command palette. */
+  /** Search repositories, rules, pull requests, and findings for the command palette. */
   search(q: string, limit = 10): Array<{ type: string; label: string; sub: string; href: string }> {
-    const like = `%${q}%`;
-    const out: Array<{ type: string; label: string; sub: string; href: string }> = [];
-    for (const r of this.all<Row>(
+    const trimmed = q.trim();
+    if (!trimmed) return [];
+    const like = `%${trimmed}%`;
+    const needle = trimmed.toLowerCase();
+    type SearchItem = { type: string; label: string; sub: string; href: string };
+
+    const repos: SearchItem[] = this.all<Row>(
+      `SELECT full_name, owner, name, description, language FROM repositories
+       WHERE full_name LIKE ? OR name LIKE ? OR COALESCE(description, '') LIKE ?
+       LIMIT ?`,
+      like,
+      like,
+      like,
+      limit,
+    ).map((r) => ({
+      type: 'repo',
+      label: String(r.full_name),
+      sub: String(r.description || r.language || 'Repository'),
+      href: `/repos/${encodeURIComponent(String(r.owner))}/${encodeURIComponent(String(r.name))}`,
+    }));
+
+    const rules: SearchItem[] = ALL_RULES.filter(
+      (rule) =>
+        rule.id.toLowerCase().includes(needle) ||
+        rule.name.toLowerCase().includes(needle) ||
+        rule.category.toLowerCase().includes(needle),
+    )
+      .slice(0, limit)
+      .map((rule) => ({
+        type: 'rule',
+        label: `${rule.id} · ${rule.name}`,
+        sub: `${rule.category} · ${rule.severity}`,
+        href: `/rules?rule=${encodeURIComponent(rule.id)}`,
+      }));
+
+    const pulls: SearchItem[] = this.all<Row>(
       `SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p
        JOIN repositories r ON r.id = p.repo_id
        WHERE p.title LIKE ? OR r.full_name LIKE ? LIMIT ?`,
       like,
       like,
       limit,
-    )) {
-      out.push({
-        type: 'pull',
-        label: String(r.title),
-        sub: `${r.full_name} #${r.number}`,
-        href: `/pulls/${r.id}`,
-      });
-    }
-    for (const r of this.all<Row>(
+    ).map((r) => ({
+      type: 'pull',
+      label: String(r.title),
+      sub: `${r.full_name} #${r.number}`,
+      href: `/pulls/${r.id}`,
+    }));
+
+    const findings: SearchItem[] = this.all<Row>(
       `SELECT f.id, f.rule_name, f.file, r.full_name FROM findings f
        JOIN repositories r ON r.id = f.repo_id
        WHERE f.title LIKE ? OR f.file LIKE ? OR f.rule_id LIKE ? LIMIT ?`,
@@ -1424,15 +1457,33 @@ class CyberShieldDb {
       like,
       like,
       limit,
-    )) {
-      out.push({
-        type: 'finding',
-        label: String(r.rule_name),
-        sub: `${r.full_name} · ${r.file}`,
-        href: `/findings?f=${encodeURIComponent(String(r.id))}`,
-      });
+    ).map((r) => ({
+      type: 'finding',
+      label: String(r.rule_name),
+      sub: `${r.full_name} · ${r.file}`,
+      href: `/findings?f=${encodeURIComponent(String(r.id))}`,
+    }));
+
+    // Take up to 3 per category first so broad queries don't starve other result types,
+    // then backfill any remaining slots up to `limit`.
+    const groups = [repos, rules, pulls, findings];
+    const out: SearchItem[] = [];
+    const seen = new Set<string>();
+    const pushUnique = (item: SearchItem): void => {
+      if (out.length >= limit) return;
+      const key = `${item.type}:${item.href}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(item);
+    };
+
+    for (const group of groups) {
+      for (const item of group.slice(0, 3)) pushUnique(item);
     }
-    return out.slice(0, limit);
+    for (const group of groups) {
+      for (const item of group.slice(3)) pushUnique(item);
+    }
+    return out;
   }
 
   stats(): { tables: Record<string, number> } {

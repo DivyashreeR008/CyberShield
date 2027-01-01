@@ -1033,3 +1033,42 @@ test('GET /api/activity supports offset pagination', async () => {
     }
   }
 });
+
+test('GET /api/search returns repositories, rules, pull requests, and findings', async () => {
+  const repoSearch = await api<{ items: Array<{ type: string; label: string; href: string }> }>(
+    '/api/search?q=data-platform',
+  );
+  assert.equal(repoSearch.res.status, 200);
+  const repoHit = repoSearch.body.items.find((i) => i.type === 'repo');
+  assert.ok(repoHit, 'expected repository match');
+  assert.equal(repoHit.label, 'acme/data-platform');
+  assert.equal(repoHit.href, '/repos/acme/data-platform');
+  assert.ok(repoSearch.body.items.some((i) => i.type === 'pull'));
+
+  const ruleIdSearch = await api<{ items: Array<{ type: string; label: string; href: string }> }>(
+    '/api/search?q=CS1001',
+  );
+  assert.equal(ruleIdSearch.res.status, 200);
+  const ruleHit = ruleIdSearch.body.items.find((i) => i.type === 'rule');
+  assert.ok(ruleHit, 'expected rule match for CS1001');
+  assert.match(ruleHit.label, /^CS1001/);
+  assert.equal(ruleHit.href, '/rules?rule=CS1001');
+  assert.ok(ruleIdSearch.body.items.some((i) => i.type === 'finding'), 'expected finding match for CS1001');
+
+  const categorySearch = await api<{ items: Array<{ type: string; href: string }> }>(
+    '/api/search?q=injection',
+  );
+  assert.equal(categorySearch.res.status, 200);
+  assert.ok(categorySearch.body.items.length <= 10, 'search must respect combined limit of 10');
+  const keys = categorySearch.body.items.map((i) => `${i.type}:${i.href}`);
+  assert.equal(new Set(keys).size, keys.length, 'search results must be deduplicated');
+  assert.ok(
+    categorySearch.body.items.some((i) => i.type === 'rule') &&
+      categorySearch.body.items.some((i) => i.type === 'finding'),
+    'broad query should balance rules and findings instead of starving findings',
+  );
+
+  const emptySearch = await api<{ items: unknown[] }>('/api/search?q=%20%20%20');
+  assert.equal(emptySearch.res.status, 200);
+  assert.deepEqual(emptySearch.body.items, []);
+});

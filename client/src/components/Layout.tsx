@@ -135,6 +135,8 @@ const QUICK_LINKS: PaletteItem[] = [
 
 function PaletteIcon({ type, href }: { type: string; href: string }) {
   const cls = 'h-4 w-4 text-slate-500';
+  if (type === 'repo') return <Boxes className={cls} />;
+  if (type === 'rule') return <ScanSearch className={cls} />;
   if (type === 'pull') return <GitPullRequest className={cls} />;
   if (type === 'finding') return <ShieldAlert className={cls} />;
   if (href.startsWith('/repos')) return <Boxes className={cls} />;
@@ -417,7 +419,7 @@ export function Layout() {
                 className="hidden items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[11px] text-slate-500 transition hover:border-cyan-400/25 hover:text-slate-300 sm:flex"
               >
                 <Search className="h-3.5 w-3.5" />
-                Search findings…
+                Search CyberShield…
                 <span className="kbd ml-4">/</span>
               </button>
               <button
