@@ -41,7 +41,7 @@ export default function App() {
     api
       .me()
       .then(() => setAuth('in'))
-      .catch((e) => setAuth(e instanceof ApiError && e.status === 401 ? 'out' : 'error'));
+      .catch((e) => setAuth(e instanceof ApiError && e.status === 401 ? 'out' : e.status === 404 ? 'in' : 'error'));
   }, []);
 
   useEffect(() => {
