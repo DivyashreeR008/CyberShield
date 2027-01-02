@@ -396,3 +396,12 @@ npm run build
 ## License
 
 MIT © CyberShield
+
+
+## Authentication (single admin)
+
+Needs the server-side authentication from issue #27.
+
+- Set `CYBERSHIELD_ADMIN_PASSWORD_HASH` and `CYBERSHIELD_SESSION_SECRET` (32+ bytes). Production will require both.
+- Without them in development, the app stays open with no login.
+- Limitation: there is one admin account, with no separate users or roles.

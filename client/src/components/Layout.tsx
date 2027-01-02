@@ -292,6 +292,7 @@ export function Layout() {
   const mainRef = useRef<HTMLElement>(null);
   const mobileNavRef = useFocusTrap<HTMLDivElement>(mobileOpen);
   const stats = useApi(() => api.stats(7), [location.pathname]);
+  const session = useApi(() => api.me(), []);
   const health = useApi(() => api.health(), []);
 
   useEffect(() => {
@@ -427,6 +428,19 @@ export function Layout() {
               >
                 <Search className="h-4 w-4" />
               </button>
+              {session.data?.authEnabled && (
+                <button
+                  onClick={() => {
+                    api
+                      .logout()
+                      .then(() => window.location.reload())
+                      .catch(() => window.alert('Logout failed. Please try again.'));
+                  }}
+                  className="rounded-lg border border-white/10 px-3 py-1.5 text-[11px] text-slate-400 transition hover:text-slate-100"
+                >
+                  Log out
+                </button>
+              )}
               <div
                 className="ml-1 flex h-8 w-8 items-center justify-center rounded-full border border-cyan-400/25 bg-gradient-to-br from-cyan-400/25 to-violet-500/20 text-[9px] font-semibold tracking-wider text-cyan-100"
                 title="Security Operations Center"
